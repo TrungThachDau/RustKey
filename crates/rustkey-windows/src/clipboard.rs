@@ -89,10 +89,10 @@ const LOCAL_TIMING: Timing = Timing {
 };
 
 const REMOTE_TIMING: Timing = Timing {
-    before_paste: Duration::from_millis(30),
+    before_paste: Duration::from_millis(10),
     fetch_timeout: Duration::from_millis(600),
-    fetched_early: Duration::from_millis(120),
-    settle: Duration::from_millis(40),
+    fetched_early: Duration::from_millis(25),
+    settle: Duration::from_millis(10),
 };
 
 /// How text is pasted into the foreground application.

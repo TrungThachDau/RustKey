@@ -117,6 +117,13 @@ fn upper_case_and_caps_lock() {
 }
 
 #[test]
+fn upper_case_stroke_d() {
+    for (input, expected) in [("DD", "Đ"), ("Dd", "Đ"), ("DDa", "Đa"), ("DDAAY ", "ĐÂY ")] {
+        assert_eq!(type_text(&mut telex(), input), expected, "input {input:?}");
+    }
+}
+
+#[test]
 fn macro_is_expanded() {
     let mut processor = telex();
     let mut macros = MacroTable::new(CodeTable::Unicode);

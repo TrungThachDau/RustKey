@@ -25,8 +25,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     RegisterWindowMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
     WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
     WM_CONTEXTMENU, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSEXW,
+    WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW,
+    KillTimer, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, SetTimer, WM_DISPLAYCHANGE,
+    WM_POWERBROADCAST, WM_WTSSESSION_CHANGE,
 };
+use windows_sys::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification};
 
 use crate::clipboard::{Job, Paste, Typist};
 use crate::input::{self, INJECTED_MARKER};
@@ -51,8 +54,26 @@ const SHELL_CLASSES: &[&str] = &[
     "XamlExplorerHostIslandWindow",
 ];
 
+/// Windows silently removes a low level hook whose callback timed out (for
+/// example after sleep or a long freeze), so the hooks are reinstalled after
+/// power/session events and periodically.
+const HOOK_WATCHDOG_TIMER: usize = 1;
+const HOOK_WATCHDOG_MS: u32 = 15_000;
+
 thread_local! {
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
+    static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
+}
+
+/// Installs fresh hooks, then removes the previous ones so no key is missed.
+fn reinstall_hooks() {
+    match Hooks::install() {
+        Ok(fresh) => {
+            let old = HOOKS.with(|cell| cell.try_borrow_mut().ok().map(|mut hooks| hooks.replace(fresh)));
+            drop(old);
+        }
+        Err(error) => win::log(&format!("cannot reinstall hooks: {error:#}")),
+    }
 }
 
 /// Runs `f` with the host state, unless it is missing or already borrowed.
@@ -398,6 +419,20 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             open_settings();
             0
         }
+        WM_TIMER if wparam == HOOK_WATCHDOG_TIMER => {
+            reinstall_hooks();
+            0
+        }
+        WM_POWERBROADCAST => {
+            if matches!(u32::try_from(wparam), Ok(PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND)) {
+                reinstall_hooks();
+            }
+            1
+        }
+        WM_WTSSESSION_CHANGE | WM_DISPLAYCHANGE => {
+            reinstall_hooks();
+            0
+        }
         WM_DESTROY => {
             // SAFETY: ends the message loop of this thread.
             unsafe { PostQuitMessage(0) };
@@ -545,6 +580,12 @@ pub fn run(show_settings: bool) -> Result<()> {
     HOST.with(|cell| *cell.borrow_mut() = Some(host));
 
     let hooks = Hooks::install()?;
+    HOOKS.with(|cell| *cell.borrow_mut() = Some(hooks));
+    // SAFETY: `hwnd` is our window; both calls are balanced below.
+    unsafe {
+        WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+        SetTimer(hwnd, HOOK_WATCHDOG_TIMER, HOOK_WATCHDOG_MS, None);
+    }
     if show_settings {
         open_settings();
     }
@@ -556,7 +597,12 @@ pub fn run(show_settings: bool) -> Result<()> {
             DispatchMessageW(&message);
         }
     }
-    drop(hooks);
+    // SAFETY: undoing the registrations made above.
+    unsafe {
+        KillTimer(hwnd, HOOK_WATCHDOG_TIMER);
+        WTSUnRegisterSessionNotification(hwnd);
+    }
+    HOOKS.with(|cell| cell.borrow_mut().take());
     HOST.with(|cell| cell.borrow_mut().take());
     Ok(())
 }

@@ -4,9 +4,10 @@ use rustkey_engine::OutputOp;
 use rustkey_engine::keys::KeyCode;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, VK_BACK,
-    VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_INSERT, VK_LEFT, VK_NEXT, VK_PACKET, VK_PRIOR,
-    VK_RCONTROL, VK_RIGHT, VK_UP,
+    GetAsyncKeyState, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MapVirtualKeyW,
+    SendInput, VK_BACK,
+    VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_INSERT, VK_LEFT, VK_LSHIFT, VK_NEXT, VK_PACKET,
+    VK_PRIOR, VK_RCONTROL, VK_RIGHT, VK_RSHIFT, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{LLKHF_EXTENDED, LLKHF_UP};
 
@@ -104,8 +105,25 @@ pub fn send_inputs(inputs: &[INPUT]) {
 }
 
 /// Sends the operations to the focused application.
+///
+/// A physically held Shift would turn the backspaces into Shift+Backspace,
+/// which many applications do not treat as a plain delete, so Shift is
+/// released around the output and pressed again afterwards.
 pub fn send(ops: &[OutputOp]) {
-    send_inputs(&build_inputs(ops));
+    let inputs = build_inputs(ops);
+    if !ops.iter().any(|op| matches!(op, OutputOp::Backspace)) {
+        send_inputs(&inputs);
+        return;
+    }
+    // SAFETY: GetAsyncKeyState has no memory safety requirements.
+    let held: Vec<u16> = [VK_LSHIFT, VK_RSHIFT]
+        .into_iter()
+        .filter(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0)
+        .collect();
+    let mut sequence: Vec<INPUT> = held.iter().map(|&vk| key_event(vk, true)).collect();
+    sequence.extend(inputs);
+    sequence.extend(held.iter().map(|&vk| key_event(vk, false)));
+    send_inputs(&sequence);
 }
 
 #[cfg(test)]

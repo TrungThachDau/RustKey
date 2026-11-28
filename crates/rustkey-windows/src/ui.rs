@@ -20,11 +20,11 @@ pub const WINDOW_TITLE: &str = "RustKey";
 /// Project home page linked from the footer.
 const REPOSITORY_URL: &str = env!("CARGO_PKG_REPOSITORY");
 
-/// Client size in DIPs. The width is fixed; the height fits everything
-/// without scrolling (a scroll bar appears on shorter screens).
-const WINDOW_SIZE: (f64, f64) = (700.0, 800.0);
-/// The window can only get shorter than this, never wider or narrower.
-const MIN_WINDOW_HEIGHT: f64 = 400.0;
+/// Client size in DIPs. The width is fixed; the window starts at the minimum
+/// height and can be stretched taller (the content scrolls).
+const WINDOW_SIZE: (f64, f64) = (700.0, 500.0);
+/// The window can only get taller than this, never wider or narrower.
+const MIN_WINDOW_HEIGHT: f64 = 500.0;
 /// How often the settings file is checked for changes made by the tray.
 const WATCH_INTERVAL: Duration = Duration::from_millis(400);
 
