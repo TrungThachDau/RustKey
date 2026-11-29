@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/rustkey-engine", "crates/rustkey-windows"]
+members = ["crates/rustkey-engine", "crates/rustkey-windows", "crates/rustkey-tsf"]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-only"
 authors = ["RustKey contributors"]

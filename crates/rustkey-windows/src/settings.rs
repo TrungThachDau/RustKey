@@ -96,6 +96,18 @@ impl ClipboardSettings {
     }
 }
 
+/// Which component types the text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypingMode {
+    /// The keyboard hook of the tray process, in every application.
+    Hook,
+    /// The text service (IME) in applications where it is the active
+    /// keyboard; the hook everywhere else.
+    #[default]
+    Ime,
+}
+
 /// All persisted settings.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -104,6 +116,8 @@ pub struct Settings {
     pub config: Config,
     /// Clipboard typing options.
     pub clipboard: ClipboardSettings,
+    /// Hook or text service.
+    pub typing_mode: TypingMode,
     /// Per application memory keyed by the lower case executable name.
     pub apps: BTreeMap<String, AppMemory>,
 }
@@ -217,6 +231,15 @@ mod tests {
                 paste_key: PasteKey::CtrlShiftV,
             }
         );
+        Ok(())
+    }
+
+    #[test]
+    fn typing_mode_defaults_to_ime_and_parses_hook() -> Result<()> {
+        let default: Settings = serde_json::from_str("{}")?;
+        assert_eq!(default.typing_mode, TypingMode::Ime);
+        let hook: Settings = serde_json::from_str(r#"{"typing_mode":"hook"}"#)?;
+        assert_eq!(hook.typing_mode, TypingMode::Hook);
         Ok(())
     }
 

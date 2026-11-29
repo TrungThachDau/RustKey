@@ -32,8 +32,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification};
 
 use crate::clipboard::{Job, Paste, Typist};
+use crate::ime;
 use crate::input::{self, INJECTED_MARKER};
-use crate::settings::{AppMemory, ClipboardMode, Settings, load_macros};
+use crate::settings::{AppMemory, ClipboardMode, Settings, TypingMode, load_macros};
 use crate::tray::{MenuCommand, MenuState, Tray, WM_TRAY_CALLBACK, show_menu};
 use crate::win::{
     self, InstanceGuard, TRAY_WINDOW_CLASS, WM_RUSTKEY_RELOAD, WM_RUSTKEY_SHOW_SETTINGS, wide,
@@ -130,6 +131,8 @@ impl Host {
             check_spelling: config.check_spelling,
             use_macro: config.use_macro,
             smart_switch: config.smart_switch,
+            ime_installed: ime::installed(),
+            typing_ime: self.settings.typing_mode == TypingMode::Ime,
         }
     }
 
@@ -310,6 +313,14 @@ impl Host {
             MenuCommand::ToggleMacro => self.update_config(|c| c.use_macro = !c.use_macro),
             MenuCommand::ToggleSmartSwitch => self.update_config(|c| c.smart_switch = !c.smart_switch),
             MenuCommand::Settings => open_settings(),
+            MenuCommand::ToggleIme(install) => ime::request(install),
+            MenuCommand::ToggleTypingMode => {
+                self.settings.typing_mode = match self.settings.typing_mode {
+                    TypingMode::Ime => TypingMode::Hook,
+                    TypingMode::Hook => TypingMode::Ime,
+                };
+                self.save();
+            }
             MenuCommand::Exit => {
                 // SAFETY: destroying our own window ends the message loop.
                 unsafe { DestroyWindow(self.hwnd) };
@@ -350,6 +361,13 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             let caps_lock = unsafe { GetKeyState(i32::from(VK_CAPITAL)) } & 1 != 0;
             let event = KeyInput { key, down, caps_lock };
             let original = input::replay_input(info.vkCode, info.scanCode, info.flags);
+            if with_host(|host| host.settings.typing_mode == TypingMode::Ime) != Some(false)
+                && ime::active_in_foreground()
+            {
+                // The text service of the foreground application handles this key.
+                // SAFETY: forwarding the unmodified hook arguments.
+                return unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) };
+            }
             if with_host(|host| host.handle_key(event, original)) == Some(true) {
                 return 1;
             }

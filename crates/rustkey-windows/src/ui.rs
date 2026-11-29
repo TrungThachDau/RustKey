@@ -12,7 +12,7 @@ use std::time::Duration;
 use rustkey_engine::{CodeTable, Config, InputType, MacroTable, keys};
 use windows_reactor::*;
 
-use crate::settings::{self, ClipboardMode, PasteKey, Settings};
+use crate::settings::{self, ClipboardMode, PasteKey, Settings, TypingMode};
 use crate::win::{self, WM_RUSTKEY_RELOAD};
 
 /// Title of the settings window (also used to find an existing window).
@@ -122,6 +122,8 @@ pub enum Message {
     ClipboardMode(Option<usize>),
     PasteKey(Option<usize>),
     Autostart(bool),
+    /// `true` types through the text service (IME), `false` through the hook.
+    TypingIme(bool),
     ResetDefaults,
     MacroSelected(Option<usize>),
     MacroText(String),
@@ -266,6 +268,12 @@ impl Component for SettingsWindow {
                     let result = win::set_autostart(enable).map_err(|e| format!("{e:#}"));
                     self.report(result);
                     self.autostart = win::autostart_enabled();
+                }
+            }
+            Message::TypingIme(ime) => {
+                let mode = if ime { TypingMode::Ime } else { TypingMode::Hook };
+                if mode != self.settings.typing_mode {
+                    self.change_settings(|settings| settings.typing_mode = mode);
                 }
             }
             Message::ResetDefaults => {
@@ -581,6 +589,18 @@ impl SettingsWindow {
     }
 
     fn system_group(&self, context: &ViewContext<Self>) -> View {
+        let typing = ToggleSwitch::new()
+            .is_on(self.settings.typing_mode == TypingMode::Ime)
+            .on_toggled(context.callback(Message::TypingIme))
+            .slots([
+                SlotView::new(ToggleSwitchSlot::Header, "Cách gõ"),
+                SlotView::new(ToggleSwitchSlot::OnContent, "IME"),
+                SlotView::new(ToggleSwitchSlot::OffContent, "Hook bàn phím"),
+            ])
+            .tooltip("IME: gõ qua bộ gõ cài trong Windows ở ứng dụng đang dùng bàn phím RustKey (cần cài IME), các ứng dụng khác vẫn dùng Hook. Hook: gõ qua hook bàn phím ở mọi ứng dụng.");
+        let typing = Border::new()
+            .margin(Thickness::new(0.0, 0.0, 0.0, 8.0))
+            .content(typing);
         let autostart = CheckBox::new()
             .is_checked(self.autostart)
             .on_is_checked_changed(context.callback(Message::Autostart))
@@ -589,6 +609,7 @@ impl SettingsWindow {
         group(
             "Hệ thống",
             StackPanel::new().children((
+                typing,
                 autostart,
                 self.option(
                     context,
@@ -846,7 +867,7 @@ mod tests {
 
     #[test]
     fn hotkey_key_names() {
-        assert_eq!(hotkey_key_name(None), "(không)");
+        assert_eq!(hotkey_key_name(None), "không");
         assert_eq!(hotkey_key_name(Some(keys::KEY_SPACE)), "Space");
         assert_eq!(hotkey_key_name(Some(keys::KEY_Z)), "Z");
         assert_eq!(hotkey_keys().len(), 38);

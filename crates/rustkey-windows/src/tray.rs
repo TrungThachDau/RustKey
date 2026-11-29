@@ -153,6 +153,10 @@ pub struct MenuState {
     pub check_spelling: bool,
     pub use_macro: bool,
     pub smart_switch: bool,
+    /// The text service (IME) is registered with Windows.
+    pub ime_installed: bool,
+    /// Typing goes through the text service rather than only the hook.
+    pub typing_ime: bool,
 }
 
 /// A command chosen from the context menu.
@@ -165,6 +169,10 @@ pub enum MenuCommand {
     ToggleMacro,
     ToggleSmartSwitch,
     Settings,
+    /// Installs (`true`) or removes (`false`) the text service.
+    ToggleIme(bool),
+    /// Switches between the keyboard hook and the text service.
+    ToggleTypingMode,
     Exit,
 }
 
@@ -174,6 +182,9 @@ const ID_MACRO: usize = 3;
 const ID_SMART_SWITCH: usize = 4;
 const ID_SETTINGS: usize = 5;
 const ID_EXIT: usize = 6;
+const ID_IME_INSTALL: usize = 7;
+const ID_IME_UNINSTALL: usize = 8;
+const ID_TYPING_MODE: usize = 9;
 const ID_INPUT_TYPE: usize = 100;
 const ID_CODE_TABLE: usize = 200;
 
@@ -185,6 +196,9 @@ impl MenuCommand {
             ID_MACRO => Self::ToggleMacro,
             ID_SMART_SWITCH => Self::ToggleSmartSwitch,
             ID_SETTINGS => Self::Settings,
+            ID_IME_INSTALL => Self::ToggleIme(true),
+            ID_IME_UNINSTALL => Self::ToggleIme(false),
+            ID_TYPING_MODE => Self::ToggleTypingMode,
             ID_EXIT => Self::Exit,
             _ if id >= ID_CODE_TABLE => Self::CodeTable(CodeTable::from_index(id - ID_CODE_TABLE)?),
             _ if id >= ID_INPUT_TYPE => {
@@ -257,6 +271,12 @@ pub fn show_menu(hwnd: HWND, state: &MenuState) -> Option<MenuCommand> {
     menu.item(ID_MACRO, "Gõ tắt", state.use_macro);
     menu.item(ID_SMART_SWITCH, "Nhớ ngôn ngữ theo ứng dụng", state.smart_switch);
     menu.separator();
+    if state.ime_installed {
+        menu.item(ID_TYPING_MODE, "Gõ qua IME (tắt = dùng Hook)", state.typing_ime);
+        menu.item(ID_IME_UNINSTALL, "Gỡ bộ gõ IME của RustKey…", false);
+    } else {
+        menu.item(ID_IME_INSTALL, "Cài bộ gõ IME của RustKey…", false);
+    }
     menu.item(ID_SETTINGS, "Cài đặt…", false);
     menu.item(ID_EXIT, "Thoát", false);
 
@@ -288,6 +308,9 @@ mod tests {
     #[test]
     fn menu_ids_round_trip() {
         assert_eq!(MenuCommand::from_id(ID_EXIT), Some(MenuCommand::Exit));
+        assert_eq!(MenuCommand::from_id(ID_IME_INSTALL), Some(MenuCommand::ToggleIme(true)));
+        assert_eq!(MenuCommand::from_id(ID_IME_UNINSTALL), Some(MenuCommand::ToggleIme(false)));
+        assert_eq!(MenuCommand::from_id(ID_TYPING_MODE), Some(MenuCommand::ToggleTypingMode));
         assert_eq!(
             MenuCommand::from_id(ID_INPUT_TYPE + 1),
             Some(MenuCommand::InputType(InputType::Vni))
