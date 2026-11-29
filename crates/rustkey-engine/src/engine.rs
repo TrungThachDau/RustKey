@@ -11,6 +11,8 @@
 //! accesses are bounds checked: reads outside the buffer yield `0` and writes
 //! are ignored.
 
+use std::collections::VecDeque;
+
 use crate::code_table::{self, CodeTable};
 use crate::config::{Config, InputType};
 use crate::keys::*;
@@ -247,6 +249,50 @@ fn caps_bit(caps: bool) -> u32 {
     if caps { CAPS_MASK } else { 0 }
 }
 
+/// Maximum number of saved words/space runs that backspace can walk back
+/// into. Bounds memory when typing long text without Enter, arrows or clicks.
+const MAX_TYPING_STATES: usize = 128;
+
+/// Previous words, space runs and punctuation of the current line, restored
+/// one by one when backspacing. Buffers are recycled so steady-state typing
+/// does not allocate.
+#[derive(Debug, Clone, Default)]
+struct TypingHistory {
+    states: VecDeque<Vec<u32>>,
+    spare: Vec<Vec<u32>>,
+}
+
+impl TypingHistory {
+    fn push(&mut self, data: impl IntoIterator<Item = u32>) {
+        let mut entry = if self.states.len() >= MAX_TYPING_STATES {
+            self.states.pop_front()
+        } else {
+            self.spare.pop()
+        }
+        .unwrap_or_default();
+        entry.clear();
+        entry.extend(data);
+        self.states.push_back(entry);
+    }
+
+    fn pop(&mut self) -> Option<Vec<u32>> {
+        self.states.pop_back()
+    }
+
+    /// Returns a buffer obtained from [`TypingHistory::pop`] for reuse.
+    fn recycle(&mut self, buffer: Vec<u32>) {
+        if self.spare.len() < MAX_TYPING_STATES {
+            self.spare.push(buffer);
+        }
+    }
+
+    fn clear(&mut self) {
+        let room = MAX_TYPING_STATES.saturating_sub(self.spare.len());
+        self.spare.extend(self.states.drain(..).take(room));
+        self.states.clear();
+    }
+}
+
 /// The Vietnamese typing engine.
 #[derive(Debug, Clone)]
 pub struct Engine {
@@ -261,7 +307,7 @@ pub struct Engine {
     tw: [u32; MAX_BUFF],
     index: i32,
     long_word_helper: Vec<u32>,
-    typing_states: Vec<Vec<u32>>,
+    typing_states: TypingHistory,
     key_states: [u32; MAX_BUFF],
     state_index: i32,
 
@@ -301,7 +347,7 @@ impl Engine {
             tw: [0; MAX_BUFF],
             index: 0,
             long_word_helper: Vec::new(),
-            typing_states: Vec::new(),
+            typing_states: TypingHistory::default(),
             key_states: [0; MAX_BUFF],
             state_index: 0,
             temp_disable_key: false,
@@ -788,41 +834,40 @@ impl Engine {
     }
 
     fn save_word(&mut self) {
+        let states = &mut self.typing_states;
         if self.hs.code != HookCode::ReplaceMacro {
             if self.index > 0 {
-                if !self.long_word_helper.is_empty() {
-                    for chunk in self.long_word_helper.chunks(MAX_BUFF) {
-                        self.typing_states.push(chunk.to_vec());
-                    }
-                    self.long_word_helper.clear();
+                for chunk in self.long_word_helper.chunks(MAX_BUFF) {
+                    states.push(chunk.iter().copied());
                 }
+                self.long_word_helper.clear();
                 let len = (self.index as usize).min(MAX_BUFF);
-                self.typing_states.push(self.tw[..len].to_vec());
+                states.push(self.tw[..len].iter().copied());
             }
         } else if self.hs.macro_data.is_empty() {
-            self.typing_states.push(Vec::new());
+            states.push(std::iter::empty());
         } else {
             for chunk in self.hs.macro_data.chunks(MAX_BUFF) {
-                self.typing_states.push(chunk.to_vec());
+                states.push(chunk.iter().copied());
             }
         }
     }
 
     fn save_word_repeated(&mut self, key: u32, count: i32) {
         let count = usize::try_from(count).unwrap_or(0);
-        self.typing_states.push(vec![key; count]);
+        self.typing_states.push(std::iter::repeat_n(key, count));
     }
 
     fn save_special_char(&mut self) {
-        let data = std::mem::take(&mut self.special_char);
-        self.typing_states.push(data);
+        self.typing_states.push(self.special_char.drain(..));
     }
 
     fn restore_last_typing_state(&mut self) {
-        let Some(data) = self.typing_states.pop() else {
+        let Some(mut data) = self.typing_states.pop() else {
             return;
         };
         let Some(&first) = data.first() else {
+            self.typing_states.recycle(data);
             return;
         };
         if first == u32::from(KEY_SPACE) {
@@ -830,13 +875,14 @@ impl Engine {
             self.index = 0;
         } else if is_char_key_code(first as u16) {
             self.index = 0;
-            self.special_char = data;
+            std::mem::swap(&mut self.special_char, &mut data);
             self.check_spelling(false);
         } else {
             let len = data.len().min(MAX_BUFF);
             self.tw[..len].copy_from_slice(&data[..len]);
             self.index = len as i32;
         }
+        self.typing_states.recycle(data);
     }
 
     fn check_correct_vowel(&self, pattern: &[u16], mark_key: u16) -> bool {

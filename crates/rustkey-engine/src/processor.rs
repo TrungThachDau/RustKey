@@ -153,6 +153,22 @@ struct Sink {
 }
 
 impl Sink {
+    /// Starts a new output. The previous `ops` were handed to the host, so a
+    /// fresh buffer sized for the whole replacement avoids repeated growth.
+    fn begin(&mut self, table: CodeTable, backspaces: usize, chars: usize) {
+        let units = if table.is_multi_unit() { 2 } else { 1 };
+        // +2: optional empty character and the typed key.
+        self.ops = Vec::with_capacity((backspaces + chars) * units + 2);
+    }
+
+    fn backspaces(&mut self, table: CodeTable, count: i32) {
+        if count > 0 && count < MAX_BUFF as i32 {
+            for _ in 0..count {
+                self.backspace(table);
+            }
+        }
+    }
+
     fn backspace(&mut self, table: CodeTable) {
         self.ops.push(OutputOp::Backspace);
         if table.is_multi_unit() && self.sync.pop().is_some_and(|len| len > 1) {
@@ -448,19 +464,18 @@ impl Processor {
                 };
             }
             HookCode::WillProcess | HookCode::Restore | HookCode::RestoreAndStartNewSession => {
-                let new_chars: Vec<u32> = state
-                    .char_data
-                    .iter()
-                    .take(usize::try_from(state.new_char_count).unwrap_or(0))
-                    .rev()
-                    .copied()
-                    .collect();
+                let count = usize::try_from(state.new_char_count)
+                    .unwrap_or(0)
+                    .min(MAX_BUFF);
+                let new_chars = &state.char_data[..count];
+                self.sink
+                    .begin(table, usize::try_from(backspaces).unwrap_or(0), count);
                 if fix_browser && ext_code != 4 {
                     self.sink.empty_char(table);
                     backspaces += 1;
                 }
-                self.backspaces(table, backspaces);
-                for data in new_chars {
+                self.sink.backspaces(table, backspaces);
+                for &data in new_chars.iter().rev() {
                     self.sink.key_code(table, data);
                 }
                 if code != HookCode::WillProcess {
@@ -471,13 +486,15 @@ impl Processor {
                 }
             }
             HookCode::ReplaceMacro => {
-                let data = state.macro_data.clone();
+                let data = &state.macro_data;
+                self.sink
+                    .begin(table, usize::try_from(backspaces).unwrap_or(0), data.len());
                 if fix_browser {
                     self.sink.empty_char(table);
                     backspaces += 1;
                 }
-                self.backspaces(table, backspaces);
-                for value in data {
+                self.sink.backspaces(table, backspaces);
+                for &value in data {
                     if value & PURE_CHARACTER_MASK != 0 {
                         self.sink.pure_char(table, value);
                     } else {
@@ -492,14 +509,6 @@ impl Processor {
             ops: std::mem::take(&mut self.sink.ops),
             language_changed: None,
             beep: false,
-        }
-    }
-
-    fn backspaces(&mut self, table: CodeTable, count: i32) {
-        if count > 0 && count < MAX_BUFF as i32 {
-            for _ in 0..count {
-                self.sink.backspace(table);
-            }
         }
     }
 }

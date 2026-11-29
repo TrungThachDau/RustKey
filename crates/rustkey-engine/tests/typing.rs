@@ -105,6 +105,16 @@ fn backspace_keeps_engine_in_sync() {
 }
 
 #[test]
+fn backspace_over_space_or_punctuation_restores_previous_word() {
+    assert_eq!(type_text(&mut telex(), "vieet \u{8}j "), "việt ");
+    assert_eq!(type_text(&mut telex(), "vieet,\u{8}j "), "việt ");
+    // More words than the history keeps: the latest word must still be restorable.
+    let long_line = "toi ".repeat(300);
+    let typed = type_text(&mut telex(), &format!("{long_line}vieet \u{8}j"));
+    assert_eq!(typed, format!("{long_line}việt"));
+}
+
+#[test]
 fn upper_case_and_caps_lock() {
     assert_eq!(type_text(&mut telex(), "VIEETJ "), "VIỆT ");
     let mut processor = telex();

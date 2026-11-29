@@ -185,6 +185,9 @@ impl MacroTable {
 
     /// Looks up the typed keys. `key` is converted in place (as OpenKey does).
     pub(crate) fn find(&self, key: &mut [u32], auto_caps: bool) -> Option<Vec<u32>> {
+        if self.map.is_empty() {
+            return None;
+        }
         for value in key.iter_mut() {
             *value = character_code(*value, self.table);
         }
