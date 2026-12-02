@@ -1,0 +1,141 @@
+# RustKey
+
+[Tiếng Việt](README.md) | **English**
+
+A Vietnamese input method written in Rust, with a WinUI 3 settings UI (built on
+[`windows-reactor`](https://docs.rs/windows-reactor)). The typing algorithm is
+ported from [OpenKey](https://github.com/tuyenvm/OpenKey) by Mai Vu Tuyen.
+
+## Features
+
+- Telex, VNI, Simple Telex 1/2 input methods; new/old tone placement style; free tone marking.
+- Unicode, TCVN3 (ABC), VNI Windows, Unicode composite and Vietnamese Locale CP1258 encodings.
+- Spell checking, automatic restoration of invalid words, temporarily disabling
+  spell checking / the input method with Ctrl/Alt.
+- Macros (text shortcuts), auto-capitalized macros, capitalizing the first letter of a sentence.
+- Customizable Vietnamese/English toggle hotkey (default Ctrl + Shift) with a sound cue.
+- Smart switching: remembers the language (and encoding) per application.
+- Clipboard typing: pastes text instead of sending Unicode keystrokes, for Linux
+  apps running through WSLg (and RemoteApp) that only accept key codes. *Auto*
+  mode only applies to `msrdc.exe` windows; *Always* applies to every app. The
+  paste key is configurable (Ctrl+V, Ctrl+Shift+V for terminals, Shift+Insert).
+  The previous clipboard content is restored after typing, and the pasted text
+  is kept out of the Windows clipboard history.
+- System tray icon with a quick menu; start with Windows.
+- **Typing through an IME (TSF)**, optional: RustKey can be installed into
+  Windows as a real keyboard (`rustkey_tsf.dll`, selectable in the language bar
+  via `Win + Space`). In apps using the RustKey keyboard, the text being typed
+  is a TSF *composition* edited directly by the engine instead of replaying
+  keys with `SendInput`. Other apps (and when the IME is not installed) keep
+  using the hook-based approach, so all existing features still work. See
+  [Typing through an IME](#typing-through-an-ime-tsf).
+
+## Structure
+
+```
+crates/
+  rustkey-engine/    Platform-independent engine (no OS dependency, no unsafe)
+  rustkey-windows/   Windows app: keyboard hook, system tray, WinUI 3 UI
+  rustkey-tsf/       TSF text service (IME): rustkey_tsf.dll
+```
+
+- **`rustkey-engine`**: `Engine` is a state machine ported from OpenKey;
+  `Processor` wraps the engine, handles hotkeys, macros and encodings, and
+  returns a list of `OutputOp` (`Backspace`, `Char`, `Key`) that any platform
+  can replay.
+- **`rustkey-tsf`** (`rustkey_tsf.dll`): an in-process COM server for the Text
+  Services Framework. `session.rs` is pure logic (rebuilds the typed text from
+  `OutputOp`, with tests); `service.rs` maps it onto the TSF composition
+  (`ITfKeyEventSink`, `ITfEditSession`); `registry.rs` registers the COM class
+  and keyboard profile; `activity.rs` tells `rustkey.exe` which processes are
+  typing through the IME.
+- **`rustkey-windows`** (`rustkey.exe`):
+  - `rustkey.exe`: runs in the system tray, installs `WH_KEYBOARD_LL` /
+    `WH_MOUSE_LL` hooks, replays output with `SendInput` and opens the settings
+    window. Double-click the tray icon to reopen settings.
+  - `rustkey.exe --background`: tray only, no settings window (used when
+    starting with Windows).
+  - `rustkey.exe --settings`: the WinUI 3 settings window (separate process), a
+    single fixed 700px-wide screen with a Vietnamese/English toggle. On save it
+    writes the config file and tells the tray process to reload; conversely the
+    window updates itself when the tray changes the config (e.g. toggling
+    Vietnamese/English with the hotkey).
+  - `bundle.rs`: extracts the Windows App Runtime embedded in the exe for the
+    settings window.
+  - `clipboard.rs`: the clipboard typing flow. Text is placed on the clipboard
+    using *delayed rendering* and the data is only handed to the target process
+    (clipboard monitors are ignored). While waiting for the paste, subsequent
+    keys are held back and replayed in the original order.
+
+Settings are stored in `%APPDATA%\RustKey\settings.json` and macros in
+`%APPDATA%\RustKey\macros.txt` (same format as OpenKey).
+
+## Build & run
+
+Build requirements: stable Rust (edition 2024) with the MSVC toolchain. On the
+first build, `windows-reactor-setup` downloads the Windows App Runtime NuGet
+package (cached in `%LOCALAPPDATA%\windows-reactor-setup`).
+
+```powershell
+cargo build --release
+.\target\release\rustkey.exe            # run the input method
+.\target\release\rustkey.exe --settings # open settings
+cargo test --workspace
+```
+
+### Typing through an IME (TSF)
+
+`cargo build --release` also produces `target\release\rustkey_tsf.dll`. To use it:
+
+1. Place `rustkey_tsf.dll` next to `rustkey.exe`.
+2. Right-click the tray icon → **Install RustKey IME…** (or run
+   `rustkey.exe --install-ime`). Administrator rights are required: the DLL is
+   copied to `%ProgramFiles%\RustKey\` and registered with `DllRegisterServer`.
+3. Select the **RustKey** keyboard in the language bar (`Win + Space`), under
+   English (US) or Vietnamese. Uninstall via **Uninstall RustKey IME…** or
+   `rustkey.exe --uninstall-ime`.
+
+How it works together with `rustkey.exe`:
+
+- Any app using the RustKey keyboard types through the IME automatically; the
+  `rustkey.exe` hook ignores keys in that app (detected via the
+  `Local\RustKey.Ime.<pid>` event). All other apps keep typing through the hook.
+- The **"Typing mode" switch** (settings window, System section; or the "Typing
+  through IME" item in the tray menu) toggles between *IME (TSF)* and *Keyboard
+  hook*. In Hook mode, the hook handles every app and the IME passes keys
+  through untouched. The value is stored in `settings.json` (`typing_mode`:
+  `"ime"` by default or `"hook"`) and takes effect immediately without
+  restarting apps.
+- The IME reads the same `settings.json` / `macros.txt` and reloads them when
+  the files change. The Vietnamese/English hotkey in the IME writes back to
+  `settings.json` and notifies the tray process to update its icon.
+- Non-letter keys (Enter, arrows, shortcuts, ...) end the current word and are
+  then forwarded to the application.
+
+Limitations: it does not work in UWP/AppContainer apps or on the sign-in
+screen; the engine assumes a US keyboard; the text being typed is not
+underlined; the default Ctrl + Shift hotkey may clash with the Windows keyboard
+layout switch (change one of them); after updating the DLL, running apps must
+be reopened to load the new version.
+
+### Distribution (a single `rustkey.exe`)
+
+`target\release\rustkey.exe` is self-contained: just copy it to a Windows 10
+1809+ (x64) machine and run it, nothing else to install (the IME additionally
+needs `rustkey_tsf.dll`, see above):
+
+- The CRT is statically linked (`.cargo\config.toml`), so the VC++
+  Redistributable is not required.
+- The Windows App Runtime (WinUI 3) is compressed and embedded in the exe
+  (`build.rs`). The first time settings is opened, it is extracted (about 1
+  second) to `%LOCALAPPDATA%\RustKey\runtime\<id>\` along with a copy of the
+  exe, and the settings window runs from there. The tray input method does not
+  need this runtime.
+- The exe is not code-signed, so Windows SmartScreen may warn on first run.
+
+> Because of UIPI, to type into a window running as Administrator, RustKey must
+> also run as Administrator.
+
+## License
+
+GPL-3.0-only, the same license as OpenKey. The icon is taken from OpenKey.

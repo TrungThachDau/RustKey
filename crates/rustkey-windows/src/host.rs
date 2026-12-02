@@ -59,7 +59,9 @@ const SHELL_CLASSES: &[&str] = &[
 /// example after sleep or a long freeze), so the hooks are reinstalled after
 /// power/session events and periodically.
 const HOOK_WATCHDOG_TIMER: usize = 1;
-const HOOK_WATCHDOG_MS: u32 = 15_000;
+const HOOK_WATCHDOG_MS: u32 = 5_000;
+const HOOK_SETTLE_TIMER: usize = 2;
+const HOOK_SETTLE_MS: u32 = 1_000;
 
 thread_local! {
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
@@ -447,8 +449,20 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             }
             1
         }
-        WM_WTSSESSION_CHANGE | WM_DISPLAYCHANGE => {
+        WM_TIMER if wparam == HOOK_SETTLE_TIMER => {
+            // SAFETY: one-shot timer of our own window.
+            unsafe { KillTimer(hwnd, HOOK_SETTLE_TIMER) };
             reinstall_hooks();
+            0
+        }
+        WM_WTSSESSION_CHANGE | WM_DISPLAYCHANGE => {
+            // Keys pressed around lock/unlock may leave stale composing state.
+            with_host(|host| host.processor.reset_all());
+            reinstall_hooks();
+            // The desktop may not be switched yet; hooks installed too early
+            // can end up dead, so install again once it has settled.
+            // SAFETY: timer on our own window.
+            unsafe { SetTimer(hwnd, HOOK_SETTLE_TIMER, HOOK_SETTLE_MS, None) };
             0
         }
         WM_DESTROY => {

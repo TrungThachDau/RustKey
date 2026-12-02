@@ -1,5 +1,7 @@
 # RustKey
 
+**Tiếng Việt** | [English](README.en.md)
+
 Bộ gõ tiếng Việt viết bằng Rust, giao diện cài đặt WinUI 3 (dùng
 [`windows-reactor`](https://docs.rs/windows-reactor)). Thuật toán gõ được port
 từ [OpenKey](https://github.com/tuyenvm/OpenKey) của Mai Vũ Tuyên.
