@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
+  <!-- Command glyph: Lucide, ISC license; see icon-LICENSE.txt. -->
+  <g transform="rotate(-5 32 32)">
+    <rect x="4" y="4" width="56" height="56" rx="16.65" fill="#7650e5"/>
+    <svg x="14.595" y="14.595" width="34.81" height="34.81" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>
+    </svg>
+  </g>
+</svg>

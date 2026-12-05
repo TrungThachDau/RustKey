@@ -21,6 +21,11 @@ ported from [OpenKey](https://github.com/tuyenvm/OpenKey) by Mai Vu Tuyen.
   The previous clipboard content is restored after typing, and the pasted text
   is kept out of the Windows clipboard history.
 - System tray icon with a quick menu; start with Windows.
+- The application and settings-window icon use the landing page's purple
+  Command logo. The tray retains its Vietnamese/English status indicators.
+  The vector source is `crates/rustkey-windows/assets/icon.svg`; the Command
+  glyph is from Lucide under the ISC license (see `assets/icon-LICENSE.txt`
+  in the same crate).
 - **Typing through an IME (TSF)**, optional: RustKey can be installed into
   Windows as a real keyboard (`rustkey_tsf.dll`, selectable in the language bar
   via `Win + Space`). In apps using the RustKey keyboard, the text being typed
@@ -55,7 +60,10 @@ crates/
   - `rustkey.exe --background`: tray only, no settings window (used when
     starting with Windows).
   - `rustkey.exe --settings`: the WinUI 3 settings window (separate process), a
-    single fixed 700px-wide screen with a Vietnamese/English toggle. On save it
+    fixed 760px-wide window laid out like the landing page preview: an icon
+    rail on the left (Typing, Text shortcuts, More options), a large page title
+    with a VI/EN switch and a status bar summing up the current mode. Brand
+    purple colors follow the system light/dark theme. On save it
     writes the config file and tells the tray process to reload; conversely the
     window updates itself when the tray changes the config (e.g. toggling
     Vietnamese/English with the hotkey).
@@ -74,6 +82,10 @@ Settings are stored in `%APPDATA%\RustKey\settings.json` and macros in
 Build requirements: stable Rust (edition 2024) with the MSVC toolchain. On the
 first build, `windows-reactor-setup` downloads the Windows App Runtime NuGet
 package (cached in `%LOCALAPPDATA%\windows-reactor-setup`).
+If the runtime download is interrupted, the cache may contain an incomplete
+NuGet package or an empty extraction directory. Restore the affected package
+and its extracted runtime before rebuilding. Builds fail if the runtime cannot
+be embedded, rather than producing an executable whose settings cannot open.
 
 ```powershell
 cargo build --release
@@ -99,7 +111,8 @@ How it works together with `rustkey.exe`:
 - Any app using the RustKey keyboard types through the IME automatically; the
   `rustkey.exe` hook ignores keys in that app (detected via the
   `Local\RustKey.Ime.<pid>` event). All other apps keep typing through the hook.
-- The **"Typing mode" switch** (settings window, System section; or the "Typing
+- The **"Typing through the Windows input method" switch** (settings window,
+  More options page, System section; or the "Typing
   through IME" item in the tray menu) toggles between *IME (TSF)* and *Keyboard
   hook*. In Hook mode, the hook handles every app and the IME passes keys
   through untouched. The value is stored in `settings.json` (`typing_mode`:

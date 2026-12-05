@@ -18,11 +18,11 @@ export function DownloadButton({ compact = false }: { compact?: boolean }) {
         <button className="dialog-close icon-button" aria-label="Đóng" onClick={() => dialogRef.current?.close()}><X size={20} /></button>
         <span className="dialog-icon"><Command size={30} /></span>
         <span className="eyebrow">RUSTKEY v0.3.2</span><h2 id={titleId}>Sẵn sàng gõ tiếng Việt.</h2>
-        <p>Bản tải chính thức từ GitHub. Một file .exe, không cần cài thêm runtime.</p>
-        <div className="dialog-requirements"><Monitor size={18} /> Windows 10 1809+ / Windows 11 · x64</div>
-        <div className="download-warning"><ShieldCheck size={20} /><p>Ứng dụng chưa ký số. Windows SmartScreen có thể cảnh báo khi chạy lần đầu. Hãy kiểm tra nguồn tải trước khi tiếp tục.</p></div>
-        <a href={downloadUrl} className="button button-primary" onClick={() => dialogRef.current?.close()}><ArrowDownToLine size={18} /> Tải rustkey.exe <ArrowRight size={17} /></a>
-        <a href={releaseUrl} className="release-link" target="_blank" rel="noreferrer">Xem bản phát hành trên GitHub <ExternalLink size={13} /></a>
+        <p>Bản tải chính thức của RustKey. Tải về rồi mở, không cần cài thêm phần mềm đi kèm.</p>
+        <div className="dialog-requirements"><Monitor size={18} /> Windows 10 1809+ / Windows 11 · 64-bit</div>
+        <div className="download-warning"><ShieldCheck size={20} /><p>Windows có thể cảnh báo vì chưa xác thực được nhà phát hành. Hãy kiểm tra nguồn tải trước khi tiếp tục.</p></div>
+        <a href={downloadUrl} className="button button-primary" onClick={() => dialogRef.current?.close()}><ArrowDownToLine size={18} /> Tải RustKey <ArrowRight size={17} /></a>
+        <a href={releaseUrl} className="release-link" target="_blank" rel="noreferrer">Xem bản phát hành chính thức <ExternalLink size={13} /></a>
       </dialog>
     </>
   );
@@ -33,7 +33,7 @@ export function MobileMenu() {
   return (
     <div className="mobile-menu">
       <button className="icon-button" aria-label={open ? "Đóng menu" : "Mở menu"} aria-expanded={open} aria-controls="mobile-navigation" onClick={() => setOpen(!open)}>{open ? <X size={23} /> : <Menu size={23} />}</button>
-      {open && <nav id="mobile-navigation" aria-label="Điều hướng di động"><a href="#tour" onClick={() => setOpen(false)}>Tour</a><a href="#amenities" onClick={() => setOpen(false)}>Tiện ích</a><a href="#plans" onClick={() => setOpen(false)}>Gói thành viên</a><a href="#booking" onClick={() => setOpen(false)}>Đặt chỗ</a><a href="https://github.com/trungthachdau/rustkey" target="_blank" rel="noreferrer" onClick={() => setOpen(false)}>GitHub ↗</a></nav>}
+      {open && <nav id="mobile-navigation" aria-label="Điều hướng di động"><a href="#tour" onClick={() => setOpen(false)}>Khám phá</a><a href="#amenities" onClick={() => setOpen(false)}>Tiện ích</a><a href="#experience" onClick={() => setOpen(false)}>Gõ thử</a><a href="#start" onClick={() => setOpen(false)}>Cách dùng</a><a href="https://github.com/trungthachdau/rustkey" target="_blank" rel="noreferrer" onClick={() => setOpen(false)}>Dự án ↗</a></nav>}
     </div>
   );
 }
@@ -94,65 +94,37 @@ export function TypingDemo() {
       <div className="demo-result" aria-live="polite">{finished ? example.result : "Một ý tưởng đang thành hình…"}<span className="demo-caret" /></div>
       <div className="demo-keys" aria-label="Chuỗi phím minh họa">{keys.map((key, index) => <kbd key={index} className={index < progress ? "typed" : ""}>{key === " " ? "␣" : key}</kbd>)}</div>
       <div className="demo-examples">{examples.map((item, index) => <button key={item.name} className={index === exampleIndex ? "active" : ""} aria-pressed={index === exampleIndex} onClick={() => { reset(); setExampleIndex(index); }}>{item.name}</button>)}</div>
-      <div className="demo-bottom"><span>Minh họa kiểu gõ · Không chạy engine Rust</span><button className="demo-play" onClick={() => { if (finished || running) reset(); else setRunning(true); }}>{finished ? <RotateCcw size={14} /> : running ? <X size={14} /> : <Play size={13} fill="currentColor" />}{finished ? "Thử lại" : running ? "Dừng" : "Gõ thử"}</button></div>
+      <div className="demo-bottom"><span>Ví dụ minh họa · Tải ứng dụng để gõ thật</span><button className="demo-play" onClick={() => { if (finished || running) reset(); else setRunning(true); }}>{finished ? <RotateCcw size={14} /> : running ? <X size={14} /> : <Play size={13} fill="currentColor" />}{finished ? "Thử lại" : running ? "Dừng" : "Gõ thử"}</button></div>
     </div>
   );
 }
 
 const tourStops = [
-  { id: "tray", label: "Khay hệ thống", title: "Sảnh chính: luôn ở góc màn hình.", text: "RustKey chạy gọn trong khay hệ thống, có menu nhanh và tự khởi động cùng Windows. Nhấn đúp biểu tượng để mở lại cài đặt.", rows: [["Tiếng Việt", "Ctrl + Shift"], ["Khởi động cùng Windows", "Bật"], ["Mở cài đặt", "Nhấn đúp"]] },
-  { id: "settings", label: "Phòng cài đặt", title: "Một màn hình WinUI 3, đủ mọi thứ.", text: "Cửa sổ cài đặt rộng 700px với nút gạt Việt/Anh. Lưu là áp dụng ngay, đổi bằng phím tắt thì cửa sổ cũng tự cập nhật.", rows: [["Kiểu gõ", "Telex · VNI · Simple Telex"], ["Đặt dấu", "Kiểu mới / cũ"], ["Kiểm tra chính tả", "Bật"]] },
-  { id: "macro", label: "Góc gõ tắt", title: "Gõ ít phím, ra nguyên câu.", text: "Macro lưu tại macros.txt, cùng định dạng với OpenKey. Có tự viết hoa macro và viết hoa chữ đầu câu.", rows: [["camon", "Cảm ơn bạn rất nhiều!"], ["hn", "Hà Nội"], ["tphcm", "TP. Hồ Chí Minh"]] },
-  { id: "ime", label: "Phòng IME", title: "Cài như một bàn phím thật.", text: "Tuỳ chọn gõ qua IME (TSF) với rustkey_tsf.dll, chọn trong Win + Space. Ứng dụng khác vẫn gõ qua hook như cũ.", rows: [["Cách gõ", "IME (TSF) / Hook"], ["Chọn bàn phím", "Win + Space"], ["Hiệu lực", "Ngay lập tức"]] },
-  { id: "wslg", label: "Cổng WSLg", title: "Gõ tiếng Việt cả trong app Linux.", text: "Chế độ gõ qua clipboard cho WSLg và RemoteApp. Clipboard cũ được khôi phục, chữ dán không vào lịch sử clipboard.", rows: [["Chế độ", "Tự động (msrdc.exe)"], ["Phím dán", "Ctrl+V · Ctrl+Shift+V · Shift+Insert"], ["Lịch sử clipboard", "Không lưu"]] },
+  { id: "tray", label: "Luôn sẵn sàng", title: "Nằm gọn ở góc màn hình.", text: "RustKey luôn ở đó khi bạn cần. Nhấn đúp biểu tượng để mở cài đặt, hoặc chọn tự mở cùng Windows để không phải bật lại mỗi ngày.", rows: [["Chuyển Việt/Anh", "Ctrl + Shift"], ["Mở cùng Windows", "Tuỳ chọn"], ["Mở cài đặt", "Nhấn đúp biểu tượng"]] },
+  { id: "settings", label: "Chọn kiểu gõ", title: "Quen cách nào, gõ cách đó.", text: "Chọn Telex hoặc VNI, cách đặt dấu và kiểm tra chính tả trong cùng một cửa sổ. Thay đổi được áp dụng ngay để bạn tiếp tục gõ.", rows: [["Kiểu gõ", "Telex · VNI"], ["Đặt dấu", "Kiểu mới / cũ"], ["Kiểm tra chính tả", "Tuỳ chọn"]] },
+  { id: "macro", label: "Gõ tắt", title: "Ít phím hơn, đủ cả câu.", text: "Đặt tên ngắn cho những câu bạn hay dùng. Lần sau chỉ cần gõ vài chữ, RustKey sẽ viết đầy đủ giúp bạn.", rows: [["camon", "Cảm ơn bạn rất nhiều!"], ["hn", "Hà Nội"], ["tphcm", "TP. Hồ Chí Minh"]] },
+  { id: "smart", label: "Nhớ ngôn ngữ", title: "Đổi cửa sổ, giữ đúng thói quen.", text: "Bật chuyển thông minh để RustKey nhớ bạn dùng tiếng Việt hay tiếng Anh trong từng ứng dụng. Khi quay lại, ngôn ngữ được chọn lại cho bạn.", rows: [["Soạn văn bản", "Tiếng Việt"], ["Học tiếng Anh", "Tiếng Anh"], ["Chuyển thông minh", "Tuỳ chọn"]] },
+  { id: "wsl", label: "Gõ trong WSL", title: "Dùng ứng dụng Linux, vẫn gõ tiếng Việt.", text: "RustKey hỗ trợ các ứng dụng Linux có cửa sổ trên Windows qua WSL. Chữ được dán vào ứng dụng, rồi nội dung bạn đã sao chép trước đó được khôi phục.", rows: [["Cách đưa chữ vào", "Dán chữ đã gõ"], ["Phím dán", "Ctrl+V · Ctrl+Shift+V · Shift+Insert"], ["Nội dung đã sao chép", "Được khôi phục"]] },
 ] as const;
 
-export function SpaceTour() {
+export function FeatureTour() {
   const [active, setActive] = useState(0);
   const stop = tourStops[active];
   return (
     <div className="tour-layout">
-      <div className="tour-tabs" role="tablist" aria-label="Các khu vực trong RustKey">
+      <div className="tour-tabs" role="tablist" aria-label="Tính năng RustKey">
         {tourStops.map((item, index) => <button key={item.id} role="tab" id={`tour-tab-${item.id}`} aria-selected={index === active} aria-controls="tour-panel" className={index === active ? "active" : ""} onClick={() => setActive(index)}><span>{String(index + 1).padStart(2, "0")}</span>{item.label}<ArrowRight size={15} /></button>)}
       </div>
       <div className="tour-stage glass" role="tabpanel" id="tour-panel" aria-labelledby={`tour-tab-${stop.id}`}>
         <div className="tour-chrome"><span /><span /><span /><b>RustKey · {stop.label}</b></div>
         <div className="tour-body">
-          <span className="tour-badge"><span className="live-dot" /> Điểm dừng {active + 1}/{tourStops.length}</span>
+          <span className="tour-badge"><span className="live-dot" /> Tính năng {active + 1}/{tourStops.length}</span>
           <h3>{stop.title}</h3>
           <p>{stop.text}</p>
           <ul>{stop.rows.map(([key, value]) => <li key={key}><span>{key}</span><b>{value}</b></li>)}</ul>
         </div>
         <div className="tour-progress">{tourStops.map((item, index) => <span key={item.id} className={index <= active ? "done" : ""} />)}</div>
-        <button className="tour-next" onClick={() => setActive((active + 1) % tourStops.length)}>{active === tourStops.length - 1 ? "Xem lại từ đầu" : "Điểm tiếp theo"} <ArrowRight size={15} /></button>
-      </div>
-    </div>
-  );
-}
-
-const bookingOptions = {
-  method: ["Telex", "VNI", "Simple Telex"],
-  mode: ["Hook bàn phím", "IME (TSF)"],
-} as const;
-
-export function BookingCta() {
-  const [method, setMethod] = useState<string>(bookingOptions.method[0]);
-  const [mode, setMode] = useState<string>(bookingOptions.mode[0]);
-  const groups = [
-    { label: "Kiểu gõ", values: bookingOptions.method, value: method, set: setMethod },
-    { label: "Cách gõ", values: bookingOptions.mode, value: mode, set: setMode },
-  ];
-  return (
-    <div className="booking-grid">
-      <div className="booking-form glass">
-        {groups.map((group) => <fieldset key={group.label}><legend>{group.label}</legend><div>{group.values.map((value) => <button type="button" key={value} aria-pressed={group.value === value} className={group.value === value ? "selected" : ""} onClick={() => group.set(value)}>{value}</button>)}</div></fieldset>)}
-      </div>
-      <div className="booking-ticket">
-        <span className="ticket-label">VÉ VÀO CỬA · MIỄN PHÍ</span>
-        <h3>Chỗ ngồi của bạn<br />đã sẵn sàng.</h3>
-        <dl><div><dt>Kiểu gõ</dt><dd>{method}</dd></div><div><dt>Cách gõ</dt><dd>{mode}</dd></div><div><dt>Chuyển Việt/Anh</dt><dd>Ctrl + Shift</dd></div></dl>
-        <DownloadButton />
-        <p>Cấu hình chọn ở đây là gợi ý; bạn đặt lại trong cửa sổ cài đặt sau khi tải.{mode === "IME (TSF)" && " IME cần thêm rustkey_tsf.dll và quyền Administrator."}</p>
+        <button className="tour-next" onClick={() => setActive((active + 1) % tourStops.length)}>{active === tourStops.length - 1 ? "Xem lại từ đầu" : "Xem tiếp"} <ArrowRight size={15} /></button>
       </div>
     </div>
   );

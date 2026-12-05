@@ -3,9 +3,10 @@
 //! It runs in its own process (`rustkey.exe --settings`). Every change is
 //! written to disk right away and the tray process is asked to reload.
 //!
-//! Everything lives on a single, fixed width screen: the language switch and
-//! main choices on top, the option groups side by side below and a short
-//! footer.
+//! The layout follows the landing page preview: an icon rail on the left picks
+//! one of three pages (typing, text shortcuts, more options), each page has a
+//! large title with the Vietnamese / English switch, and a status bar sums up
+//! the current mode.
 
 use std::time::Duration;
 
@@ -22,9 +23,9 @@ const REPOSITORY_URL: &str = env!("CARGO_PKG_REPOSITORY");
 
 /// Client size in DIPs. The width is fixed; the window starts at the minimum
 /// height and can be stretched taller (the content scrolls).
-const WINDOW_SIZE: (f64, f64) = (700.0, 500.0);
+const WINDOW_SIZE: (f64, f64) = (760.0, 580.0);
 /// The window can only get taller than this, never wider or narrower.
-const MIN_WINDOW_HEIGHT: f64 = 500.0;
+const MIN_WINDOW_HEIGHT: f64 = 520.0;
 /// How often the settings file is checked for changes made by the tray.
 const WATCH_INTERVAL: Duration = Duration::from_millis(400);
 
@@ -108,8 +109,61 @@ fn hotkey_key_name(key: Option<u16>) -> String {
     }
 }
 
+/// Pages picked from the icon rail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Typing,
+    Macros,
+    Advanced,
+}
+
+impl Page {
+    const ALL: [Self; 3] = [Self::Typing, Self::Macros, Self::Advanced];
+
+    fn glyph(self) -> &'static str {
+        match self {
+            Self::Typing => glyph::KEYBOARD,
+            Self::Macros => glyph::LIGHTNING,
+            Self::Advanced => glyph::SLIDERS,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Typing => "Gõ",
+            Self::Macros => "Gõ tắt",
+            Self::Advanced => "Tuỳ chỉnh",
+        }
+    }
+
+    /// Title and subtitle shown at the top of the page.
+    fn heading(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Typing => ("RustKey", ""),
+            Self::Macros => ("Gõ tắt", ""),
+            Self::Advanced => ("Tuỳ chỉnh", ""),
+        }
+    }
+}
+
+/// Self-drawn buttons, identified for their hover state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Page(Page),
+    Language(bool),
+    InputType(usize),
+    Flag(Flag),
+    Autostart,
+    TypingIme,
+    SaveMacro,
+    RemoveMacro,
+    Reset,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
+    Page(Page),
+    ColorScheme(ColorScheme),
     Vietnamese(bool),
     /// `settings.json` was changed (e.g. the language was switched by hotkey).
     SettingsChanged,
@@ -129,6 +183,8 @@ pub enum Message {
     SelectSavedMacro(String),
     RemoveMacro,
     DismissError,
+    /// The pointer entered (`true`) or left a self-drawn button.
+    Hover(Target, bool),
 }
 
 /// Parent supplied input: the window icon path.
@@ -138,6 +194,10 @@ pub struct SettingsInput {
 }
 
 pub struct SettingsWindow {
+    page: Page,
+    /// Self-drawn button under the pointer, for its hover color.
+    hovered: Option<Target>,
+    dark: bool,
     settings: Settings,
     macros: MacroTable,
     autostart: bool,
@@ -198,6 +258,9 @@ impl Component for SettingsWindow {
         let settings = Settings::load();
         let macros = settings::load_macros();
         Self {
+            page: Page::Typing,
+            hovered: None,
+            dark: false,
             settings,
             macros,
             autostart: win::autostart_enabled(),
@@ -211,6 +274,14 @@ impl Component for SettingsWindow {
 
     fn update(&mut self, message: Message, context: &ComponentContext<Self>) {
         match message {
+            Message::Page(page) => self.page = page,
+            Message::Hover(key, true) => self.hovered = Some(key),
+            Message::Hover(key, false) => {
+                if self.hovered == Some(key) {
+                    self.hovered = None;
+                }
+            }
+            Message::ColorScheme(scheme) => self.dark = scheme == ColorScheme::Dark,
             Message::Vietnamese(value) => {
                 if value != self.settings.config.vietnamese {
                     self.change_config(|config| config.vietnamese = value);
@@ -326,6 +397,8 @@ impl Component for SettingsWindow {
             }
             None
         });
+        let color_scheme = context.callback(Message::ColorScheme);
+        context.on_color_scheme(color_scheme);
         context.window_title(WINDOW_TITLE);
         let mut visuals = WindowVisuals::new()
             .client_size(WINDOW_SIZE.0, WINDOW_SIZE.1)
@@ -341,31 +414,35 @@ impl Component for SettingsWindow {
         }
         context.window_visuals(visuals);
 
-        let groups = Grid::new()
-            .columns([GridLength::STAR, GridLength::STAR])
-            .column_spacing(12.0)
-            .children((
-                cell(0, 0, self.typing_group(context)),
-                cell(
-                    0,
-                    1,
-                    StackPanel::new()
-                        .spacing(12.0)
-                        .children((self.spelling_group(context), self.system_group(context))),
-                ),
-            ));
+        let rail = StackPanel::new()
+            .spacing(8.0)
+            .margin(Thickness::new(14.0, 18.0, 14.0, 18.0))
+            .children(Page::ALL.map(|page| self.nav_button(context, page)));
 
-        let layout = StackPanel::new()
-            .spacing(12.0)
-            .margin(Thickness::xy(20.0, 16.0))
+        let page = match self.page {
+            Page::Typing => self.typing_page(context),
+            Page::Macros => self.macros_page(context),
+            Page::Advanced => self.advanced_page(context),
+        };
+        let content = StackPanel::new()
+            .margin(Thickness::new(32.0, 24.0, 32.0, 28.0))
+            .children((self.error_bar(context), self.header(context), page));
+        let body = Grid::new()
+            .rows([GridLength::STAR, GridLength::Auto])
             .children((
-                self.main_bar(context),
-                groups,
-                self.macro_group(context),
-                self.footer(context),
+                cell(0, 0, ScrollViewer::new().content(content)),
+                cell(1, 0, self.status_bar()),
             ));
+        let main = Border::new()
+            .background(ThemeBrush::CardBackground)
+            .border_brush(ThemeBrush::CardStroke)
+            .border_thickness(Thickness::new(1.0, 1.0, 0.0, 0.0))
+            .corner_radius(CornerRadius::new(12.0, 0.0, 0.0, 0.0))
+            .content(body);
 
-        ScrollViewer::new().content(layout)
+        Grid::new()
+            .columns([GridLength::Auto, GridLength::STAR])
+            .children((cell(0, 0, rail), cell(0, 1, main)))
     }
 }
 
@@ -373,27 +450,77 @@ impl Component for SettingsWindow {
 // Building blocks
 // ---------------------------------------------------------------------------
 
-fn card(content: impl Into<View>) -> View {
-    Border::new()
-        .padding(Thickness::xy(16.0, 12.0))
-        .corner_radius(8.0)
-        .border_thickness(1.0)
-        .background(ThemeBrush::CardBackground)
-        .border_brush(ThemeBrush::CardStroke)
-        .content(content)
+/// Brand colors of the window, matching the landing page.
+#[derive(Debug, Clone, Copy)]
+struct Palette {
+    accent: Color,
+    accent_text: Color,
+    on_accent: Color,
+    accent_soft: Color,
+    accent_soft_hover: Color,
+    accent_line: Color,
+    surface: Color,
+    surface_hover: Color,
+    line: Color,
+    muted: Color,
+    hover: Color,
 }
 
-/// A titled card holding a group of options.
-fn group(title: &str, body: impl Into<View>) -> View {
-    card(StackPanel::new().spacing(2.0).children((
-        TextBlock::new()
-            .text(title)
-            .font_weight(FontWeight::SEMI_BOLD)
-            .margin(Thickness::new(0.0, 0.0, 0.0, 6.0)),
-        body.into(),
-    )))
+impl Palette {
+    const LIGHT: Self = Self {
+        accent: Color::rgb(0x76, 0x50, 0xE5),
+        accent_text: Color::rgb(0x62, 0x3C, 0xD6),
+        on_accent: Color::rgb(0xFF, 0xFF, 0xFF),
+        accent_soft: Color::rgb(0xEF, 0xEA, 0xFE),
+        accent_soft_hover: Color::rgb(0xE5, 0xDD, 0xFD),
+        accent_line: Color::rgb(0x9B, 0x80, 0xF0),
+        surface: Color::rgb(0xFF, 0xFF, 0xFF),
+        surface_hover: Color::rgb(0xF8, 0xF6, 0xFF),
+        line: Color::rgb(0xE6, 0xE3, 0xEF),
+        muted: Color::rgb(0x6E, 0x6A, 0x85),
+        hover: Color::argb(0x14, 0x76, 0x50, 0xE5),
+    };
+
+    const DARK: Self = Self {
+        accent: Color::rgb(0x84, 0x63, 0xF0),
+        accent_text: Color::rgb(0xCB, 0xBD, 0xFF),
+        on_accent: Color::rgb(0xFF, 0xFF, 0xFF),
+        accent_soft: Color::rgb(0x34, 0x2B, 0x58),
+        accent_soft_hover: Color::rgb(0x3E, 0x33, 0x68),
+        accent_line: Color::rgb(0x8B, 0x6C, 0xF0),
+        surface: Color::rgb(0x2C, 0x2C, 0x33),
+        surface_hover: Color::rgb(0x35, 0x35, 0x3D),
+        line: Color::rgb(0x3D, 0x3B, 0x48),
+        muted: Color::rgb(0xA9, 0xA5, 0xBD),
+        hover: Color::argb(0x1A, 0xFF, 0xFF, 0xFF),
+    };
 }
 
+/// Colors and shape of a self-drawn button.
+#[derive(Debug, Clone, Copy)]
+struct Look {
+    background: Color,
+    hover: Color,
+    border: Color,
+    radius: f64,
+}
+
+impl Look {
+    const fn new(background: Color, hover: Color, border: Color, radius: f64) -> Self {
+        Self { background, hover, border, radius }
+    }
+}
+
+/// Text with an explicit color: a `Border` passes no foreground down.
+fn label(text: &str, size: f64, weight: FontWeight, color: Color) -> TextBlock {
+    TextBlock::new()
+        .text(text)
+        .font_size(size)
+        .font_weight(weight)
+        .foreground(color)
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Center)
+}
 /// Places `content` in a grid cell.
 fn cell(row: i32, column: i32, content: impl Into<View>) -> View {
     Border::new().grid_row(row).grid_column(column).content(content)
@@ -415,240 +542,369 @@ fn link(text: &str, uri: &str) -> View {
     }
 }
 
+/// Glyphs of the Segoe Fluent Icons font.
+mod glyph {
+    pub const KEYBOARD: &str = "\u{E765}";
+    pub const LIGHTNING: &str = "\u{E945}";
+    pub const SLIDERS: &str = "\u{E9E9}";
+    pub const SWITCH: &str = "\u{E8AB}";
+    pub const POWER: &str = "\u{E7E8}";
+    pub const VOLUME: &str = "\u{E767}";
+    pub const PASTE: &str = "\u{E77F}";
+    pub const FONT: &str = "\u{E8D2}";
+}
+
 impl SettingsWindow {
-    /// A key cap style toggle bound to a hotkey modifier.
+    fn palette(&self) -> Palette {
+        if self.dark { Palette::DARK } else { Palette::LIGHT }
+    }
+
+    /// A rounded `Border` that acts as a button. WinUI buttons are not used
+    /// because their template ignores the corner radius and hover colors.
+    fn pressable(&self, context: &ViewContext<Self>, target: Target, look: Look, enabled: bool, message: Message) -> Border {
+        let hovered = enabled && self.hovered == Some(target);
+        let border = Border::new()
+            .background(if hovered { look.hover } else { look.background })
+            .border_brush(look.border)
+            .border_thickness(1.0)
+            .corner_radius(look.radius)
+            .opacity(if enabled { 1.0 } else { 0.45 });
+        if !enabled {
+            return border;
+        }
+        border
+            .on_pointer_entered(context.callback(move |_| Message::Hover(target, true)))
+            .on_pointer_exited(context.callback(move |_| Message::Hover(target, false)))
+            .on_pointer_released(context.callback(move |_| message.clone()))
+    }
+
+    fn nav_button(&self, context: &ViewContext<Self>, page: Page) -> View {
+        let p = self.palette();
+        let selected = self.page == page;
+        let look = if selected {
+            Look::new(p.accent_soft, p.accent_soft_hover, p.accent_soft, 12.0)
+        } else {
+            Look::new(Color::transparent(), p.hover, Color::transparent(), 12.0)
+        };
+        self.pressable(context, Target::Page(page), look, true, Message::Page(page))
+            .width(46.0)
+            .height(46.0)
+            .automation_name(page.label())
+            .content(
+                FontIcon::new()
+                    .glyph(page.glyph())
+                    .opacity(if selected { 1.0 } else { 0.6 })
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .vertical_alignment(VerticalAlignment::Center),
+            )
+            .tooltip(page.label())
+    }
+
+    /// Big page title with the Vietnamese / English switch on the right.
+    fn header(&self, context: &ViewContext<Self>) -> View {
+        let (title, subtitle) = self.page.heading();
+        let text = StackPanel::new().spacing(6.0).children((
+            wrapping(title)
+                .font_size(28.0)
+                .font_weight(FontWeight::BOLD)
+                .automation_heading_level(AutomationHeadingLevel::Level1),
+            wrapping(subtitle).font_size(13.0).foreground(self.palette().muted),
+        ));
+        Grid::new()
+            .columns([GridLength::STAR, GridLength::Auto])
+            .column_spacing(16.0)
+            .margin(Thickness::new(0.0, 0.0, 0.0, 8.0))
+            .children((cell(0, 0, text), cell(0, 1, self.language_switch(context))))
+    }
+
+    fn language_switch(&self, context: &ViewContext<Self>) -> View {
+        Border::new()
+            .background(self.palette().accent_soft)
+            .corner_radius(10.0)
+            .padding(4.0)
+            .vertical_alignment(VerticalAlignment::Top)
+            .content(StackPanel::new().orientation(Orientation::Horizontal).spacing(2.0).children((
+                self.segment(context, "VI", "Tiếng Việt", true),
+                self.segment(context, "EN", "Tiếng Anh", false),
+            )))
+    }
+
+    fn segment(&self, context: &ViewContext<Self>, text: &str, name: &str, vietnamese: bool) -> View {
+        let p = self.palette();
+        let selected = self.settings.config.vietnamese == vietnamese;
+        let (look, color) = if selected {
+            (Look::new(p.accent, p.accent, p.accent, 7.0), p.on_accent)
+        } else {
+            (Look::new(Color::transparent(), p.accent_soft_hover, Color::transparent(), 7.0), p.accent_text)
+        };
+        self.pressable(context, Target::Language(vietnamese), look, true, Message::Vietnamese(vietnamese))
+            .width(46.0)
+            .height(32.0)
+            .automation_name(name)
+            .content(label(text, 13.0, FontWeight::SEMI_BOLD, color))
+            .tooltip(name)
+    }
+
+    /// Small upper case label above a group of rows.
+    fn section(&self, text: &str) -> View {
+        TextBlock::new()
+            .text(text)
+            .font_size(11.0)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .foreground(self.palette().muted)
+            .margin(Thickness::new(2.0, 24.0, 0.0, 6.0))
+            .into()
+    }
+
+    /// A settings line: optional icon, title, explanation and a control.
+    fn row(&self, icon: Option<&str>, title: &str, detail: &str, enabled: bool, control: View) -> View {
+        let icon: View = match icon {
+            Some(glyph) => FontIcon::new()
+                .glyph(glyph)
+                .opacity(0.7)
+                .vertical_alignment(VerticalAlignment::Center)
+                .margin(Thickness::new(2.0, 0.0, 16.0, 0.0))
+                .into(),
+            None => View::empty(),
+        };
+        let text = StackPanel::new()
+            .spacing(2.0)
+            .vertical_alignment(VerticalAlignment::Center)
+            .children((
+                wrapping(title).font_size(14.0),
+                wrapping(detail).font_size(12.0).foreground(self.palette().muted),
+            ));
+        Border::new()
+            .padding(Thickness::xy(2.0, 11.0))
+            .border_thickness(Thickness::new(0.0, 0.0, 0.0, 1.0))
+            .border_brush(self.palette().line)
+            .opacity(if enabled { 1.0 } else { 0.5 })
+            .content(
+                Grid::new()
+                    .columns([GridLength::Auto, GridLength::STAR, GridLength::Auto])
+                    .children((
+                        cell(0, 0, icon),
+                        cell(0, 1, text),
+                        Border::new()
+                            .grid_column(2)
+                            .margin(Thickness::new(16.0, 0.0, 0.0, 0.0))
+                            .vertical_alignment(VerticalAlignment::Center)
+                            .content(control),
+                    )),
+            )
+    }
+
+    /// A purple on / off switch sending `message` when clicked.
+    fn switch(
+        &self,
+        context: &ViewContext<Self>,
+        target: Target,
+        on: bool,
+        enabled: bool,
+        name: &str,
+        message: Message,
+    ) -> View {
+        let p = self.palette();
+        let look = if on {
+            Look::new(p.accent, p.accent_line, p.accent, 12.0)
+        } else {
+            Look::new(Color::transparent(), p.hover, p.muted, 12.0)
+        };
+        let knob = Ellipse::new()
+            .width(12.0)
+            .height(12.0)
+            .fill(if on { p.on_accent } else { p.muted })
+            .horizontal_alignment(if on { HorizontalAlignment::Right } else { HorizontalAlignment::Left })
+            .vertical_alignment(VerticalAlignment::Center)
+            .margin(Thickness::xy(4.0, 0.0));
+        self.pressable(context, target, look, enabled, message)
+            .border_thickness(1.5)
+            .width(44.0)
+            .height(24.0)
+            .automation_name(format!("{name}: {}", if on { "bật" } else { "tắt" }))
+            .content(knob)
+    }
+
+    fn flag_row(
+        &self,
+        context: &ViewContext<Self>,
+        icon: Option<&str>,
+        flag: Flag,
+        title: &str,
+        detail: &str,
+        enabled: bool,
+    ) -> View {
+        let on = flag.get(&self.settings.config);
+        let control = self.switch(context, Target::Flag(flag), on, enabled, title, Message::Flag(flag, !on));
+        self.row(icon, title, detail, enabled, control)
+    }
+
+    /// A big selectable card for an input method.
+    fn input_card(&self, context: &ViewContext<Self>, index: usize) -> View {
+        let p = self.palette();
+        let input_type = InputType::ALL[index];
+        let selected = input_type == self.settings.config.input_type;
+        let (look, color) = if selected {
+            (Look::new(p.accent_soft, p.accent_soft_hover, p.accent_line, 12.0), p.accent_text)
+        } else {
+            (Look::new(p.surface, p.surface_hover, p.line, 12.0), p.muted)
+        };
+        let check: View = if selected {
+            Grid::new()
+                .width(22.0)
+                .height(22.0)
+                .children((
+                    Ellipse::new().fill(p.accent),
+                    label("\u{2713}", 13.0, FontWeight::BOLD, p.on_accent),
+                ))
+        } else {
+            View::empty()
+        };
+        let content = Grid::new()
+            .columns([GridLength::Auto, GridLength::STAR, GridLength::Auto])
+            .column_spacing(14.0)
+            .children((
+                cell(
+                    0,
+                    0,
+                    FontIcon::new()
+                        .glyph(glyph::KEYBOARD)
+                        .opacity(if selected { 0.9 } else { 0.55 })
+                        .vertical_alignment(VerticalAlignment::Center),
+                ),
+                cell(
+                    0,
+                    1,
+                    label(
+                        input_type.name(),
+                        15.0,
+                        if selected { FontWeight::SEMI_BOLD } else { FontWeight::NORMAL },
+                        color,
+                    )
+                    .horizontal_alignment(HorizontalAlignment::Left),
+                ),
+                cell(0, 2, check),
+            ));
+        self.pressable(
+            context,
+            Target::InputType(index),
+            look,
+            true,
+            Message::InputType(Some(index)),
+        )
+        .height(58.0)
+        .padding(Thickness::xy(18.0, 0.0))
+        .automation_name(format!("Kiểu gõ {}", input_type.name()))
+        .content(content)
+    }
+
+    fn input_cards(&self, context: &ViewContext<Self>) -> View {
+        let cards: [View; InputType::ALL.len()] =
+            std::array::from_fn(|i| cell((i / 2) as i32, (i % 2) as i32, self.input_card(context, i)));
+        Grid::new()
+            .columns([GridLength::STAR, GridLength::STAR])
+            .rows([GridLength::Auto, GridLength::Auto])
+            .column_spacing(12.0)
+            .row_spacing(12.0)
+            .margin(Thickness::new(0.0, 0.0, 0.0, 8.0))
+            .children(cards)
+    }
+
+    /// A key cap that toggles one modifier of the switch hotkey.
     fn modifier(&self, context: &ViewContext<Self>, flag: Flag, text: &str) -> View {
-        ToggleButton::new()
-            .is_checked(flag.get(&self.settings.config))
-            .on_is_checked_changed(context.callback(move |value| Message::Flag(flag, value)))
-            .min_width(0.0)
-            .content(text)
+        let p = self.palette();
+        let on = flag.get(&self.settings.config);
+        let (look, color) = if on {
+            (Look::new(p.accent_soft, p.accent_soft_hover, p.accent_line, 8.0), p.accent_text)
+        } else {
+            (Look::new(p.surface, p.surface_hover, p.line, 8.0), p.muted)
+        };
+        self.pressable(context, Target::Flag(flag), look, true, Message::Flag(flag, !on))
+            .height(32.0)
+            .padding(Thickness::xy(12.0, 0.0))
+            .automation_name(format!("{text}: {}", if on { "bật" } else { "tắt" }))
+            .content(label(text, 12.0, FontWeight::SEMI_BOLD, color))
     }
-
-    /// A check box bound to `flag` with an explanatory tooltip.
-    fn option(&self, context: &ViewContext<Self>, flag: Flag, text: &str, tip: &str, enabled: bool) -> View {
-        CheckBox::new()
-            .is_checked(flag.get(&self.settings.config))
-            .is_enabled(enabled)
-            .on_is_checked_changed(context.callback(move |value| Message::Flag(flag, value)))
-            .min_width(0.0)
-            .content(wrapping(text))
-            .tooltip(tip)
-    }
-
-    /// Language switch, input method and the switch hotkey.
-    fn main_bar(&self, context: &ViewContext<Self>) -> View {
-        let config = &self.settings.config;
+    fn hotkey_row(&self, context: &ViewContext<Self>) -> View {
         let keys = hotkey_keys();
-
-        let language = ToggleSwitch::new()
-            .is_on(config.vietnamese)
-            .on_toggled(context.callback(Message::Vietnamese))
-            .slots([
-                SlotView::new(ToggleSwitchSlot::Header, "Chế độ gõ"),
-                SlotView::new(ToggleSwitchSlot::OnContent, "Tiếng Việt"),
-                SlotView::new(ToggleSwitchSlot::OffContent, "Tiếng Anh"),
-            ]);
-        let input_type = ComboBox::new()
-            .items_source(InputType::ALL.map(InputType::name))
-            .selected_index(InputType::ALL.iter().position(|t| *t == config.input_type))
-            .on_selection_changed(context.callback(Message::InputType))
-            .min_width(0.0)
-            .horizontal_alignment(HorizontalAlignment::Stretch)
-            .slot(ComboBoxSlot::Header, "Kiểu gõ");
-        let hotkey = StackPanel::new()
+        let combo = StackPanel::new()
             .orientation(Orientation::Horizontal)
             .spacing(4.0)
             .children((
-                TextBlock::new()
-                    .text("Phím chuyển Việt / Anh")
-                    .vertical_alignment(VerticalAlignment::Center)
-                    .margin(Thickness::new(0.0, 0.0, 12.0, 0.0)),
                 self.modifier(context, Flag::HotkeyControl, "Ctrl"),
                 self.modifier(context, Flag::HotkeyAlt, "Alt"),
                 self.modifier(context, Flag::HotkeyShift, "Shift"),
                 self.modifier(context, Flag::HotkeyMeta, "Win"),
                 TextBlock::new()
                     .text("+")
-                    .opacity(0.7)
+                    .opacity(0.6)
                     .vertical_alignment(VerticalAlignment::Center)
                     .margin(Thickness::xy(4.0, 0.0)),
                 ComboBox::new()
                     .items_source(keys.iter().map(|key| hotkey_key_name(*key)))
-                    .selected_index(keys.iter().position(|key| *key == config.switch_hotkey.key))
+                    .selected_index(keys.iter().position(|key| *key == self.settings.config.switch_hotkey.key))
                     .on_selection_changed(context.callback(Message::HotkeyKey))
                     .vertical_alignment(VerticalAlignment::Center)
                     .min_width(0.0)
-                    .width(124.0),
+                    .width(104.0)
+                    .automation_name("Phím chuyển"),
             ));
-
-        card(
-            Grid::new()
-                .columns([GridLength::STAR, GridLength::STAR])
-                .rows([GridLength::Auto, GridLength::Auto])
-                .column_spacing(20.0)
-                .row_spacing(14.0)
-                .children((
-                    cell(0, 0, language),
-                    cell(0, 1, input_type),
-                    Border::new().grid_row(1).grid_column_span(2).content(hotkey),
-                )),
+        self.row(
+            Some(glyph::SWITCH),
+            "Phím chuyển Việt / Anh",
+            "Bấm tổ hợp này ở bất kỳ đâu để đổi ngôn ngữ.",
+            true,
+            combo,
         )
     }
 
-    fn typing_group(&self, context: &ViewContext<Self>) -> View {
-        group(
-            "Gõ",
+    fn typing_page(&self, context: &ViewContext<Self>) -> View {
+        StackPanel::new().children((
+            self.section("KIỂU GÕ"),
+            self.input_cards(context),
+            self.flag_row(
+                context,
+                Some(glyph::LIGHTNING),
+                Flag::SmartSwitch,
+                "Chuyển thông minh",
+                "Tự nhớ Việt / Anh cho từng ứng dụng bạn dùng.",
+                true,
+            ),
+            self.hotkey_row(context),
+            self.section("ĐẶT DẤU & GÕ NHANH"),
             StackPanel::new().children((
-                self.option(context, Flag::ModernOrthography, "Đặt dấu kiểu mới", "oà, uý thay vì òa, úy.", true),
-                self.option(context, Flag::FreeMark, "Bỏ dấu tự do", "Gõ dấu ở bất kỳ vị trí nào trong từ.", true),
-                self.option(
+                self.flag_row(context, None, Flag::ModernOrthography, "Đặt dấu kiểu mới", "oà, uý thay vì òa, úy.", true),
+                self.flag_row(context, None, Flag::FreeMark, "Bỏ dấu tự do", "Gõ dấu ở bất kỳ vị trí nào trong từ.", true),
+                self.flag_row(
                     context,
+                    None,
                     Flag::QuickTelex,
-                    "Gõ nhanh (Quick Telex)",
+                    "Gõ nhanh",
                     "cc → ch, gg → gi, kk → kh, nn → ng, qq → qu, pp → ph, tt → th.",
                     true,
                 ),
-                self.option(context, Flag::QuickStartConsonant, "Phụ âm đầu nhanh", "f → ph, j → gi, w → qu.", true),
-                self.option(context, Flag::QuickEndConsonant, "Phụ âm cuối nhanh", "g → ng, h → nh, k → ch.", true),
-                self.option(
+                self.flag_row(context, None, Flag::QuickStartConsonant, "Phụ âm đầu nhanh", "f → ph, j → gi, w → qu.", true),
+                self.flag_row(context, None, Flag::QuickEndConsonant, "Phụ âm cuối nhanh", "g → ng, h → nh, k → ch.", true),
+                self.flag_row(
                     context,
+                    None,
                     Flag::UpperCaseFirstChar,
                     "Viết hoa đầu câu",
                     "Tự viết hoa sau dấu . ? ! và Enter.",
                     true,
                 ),
-                self.option(
-                    context,
-                    Flag::TempOffEngine,
-                    "Tạm tắt bằng phím Alt",
-                    "Nhấn và thả Alt để gõ từ hiện tại không dấu.",
-                    true,
-                ),
-                self.option(
-                    context,
-                    Flag::FixRecommendBrowser,
-                    "Sửa lỗi gợi ý trình duyệt",
-                    "Khắc phục lỗi mất chữ khi thanh địa chỉ tự hoàn thành.",
-                    true,
-                ),
             )),
-        )
+        ))
     }
 
-    fn spelling_group(&self, context: &ViewContext<Self>) -> View {
-        let enabled = self.settings.config.check_spelling;
-        group(
-            "Chính tả",
-            StackPanel::new().children((
-                self.option(
-                    context,
-                    Flag::CheckSpelling,
-                    "Kiểm tra chính tả",
-                    "Không biến đổi các từ không phải tiếng Việt.",
-                    true,
-                ),
-                self.option(
-                    context,
-                    Flag::RestoreIfWrongSpelling,
-                    "Khôi phục từ sai",
-                    "Gõ \"text\" sẽ giữ nguyên thay vì \"tẽt\".",
-                    enabled,
-                ),
-                self.option(
-                    context,
-                    Flag::AllowConsonantZfwj,
-                    "Cho phép z, f, w, j",
-                    "Chấp nhận các từ mượn bắt đầu bằng z, f, w, j.",
-                    enabled,
-                ),
-                self.option(
-                    context,
-                    Flag::TempOffSpelling,
-                    "Tạm tắt bằng phím Ctrl",
-                    "Nhấn và thả Ctrl để bỏ qua kiểm tra cho từ hiện tại.",
-                    enabled,
-                ),
-            )),
-        )
-    }
-
-    fn system_group(&self, context: &ViewContext<Self>) -> View {
-        let typing = ToggleSwitch::new()
-            .is_on(self.settings.typing_mode == TypingMode::Ime)
-            .on_toggled(context.callback(Message::TypingIme))
-            .slots([
-                SlotView::new(ToggleSwitchSlot::Header, "Cách gõ"),
-                SlotView::new(ToggleSwitchSlot::OnContent, "IME"),
-                SlotView::new(ToggleSwitchSlot::OffContent, "Hook bàn phím"),
-            ])
-            .tooltip("IME: gõ qua bộ gõ cài trong Windows ở ứng dụng đang dùng bàn phím RustKey (cần cài IME), các ứng dụng khác vẫn dùng Hook. Hook: gõ qua hook bàn phím ở mọi ứng dụng.");
-        let typing = Border::new()
-            .margin(Thickness::new(0.0, 0.0, 0.0, 8.0))
-            .content(typing);
-        let autostart = CheckBox::new()
-            .is_checked(self.autostart)
-            .on_is_checked_changed(context.callback(Message::Autostart))
-            .min_width(0.0)
-            .content(wrapping("Khởi động cùng Windows"));
-        group(
-            "Hệ thống",
-            StackPanel::new().children((
-                typing,
-                autostart,
-                self.option(
-                    context,
-                    Flag::HotkeyBeep,
-                    "Bíp khi chuyển Việt / Anh",
-                    "Phát tiếng bíp khi đổi ngôn ngữ bằng phím tắt.",
-                    true,
-                ),
-                self.option(
-                    context,
-                    Flag::SmartSwitch,
-                    "Nhớ ngôn ngữ theo ứng dụng",
-                    "Tự chuyển Việt / Anh theo từng ứng dụng đã dùng.",
-                    true,
-                ),
-                self.clipboard_options(context),
-            )),
-        )
-    }
-
-    /// Clipboard typing mode and the paste shortcut.
-    fn clipboard_options(&self, context: &ViewContext<Self>) -> View {
-        let clipboard = self.settings.clipboard;
-        let mode = ComboBox::new()
-            .items_source(ClipboardMode::ALL.map(ClipboardMode::name))
-            .selected_index(ClipboardMode::ALL.iter().position(|m| *m == clipboard.mode))
-            .on_selection_changed(context.callback(Message::ClipboardMode))
-            .min_width(0.0)
-            .horizontal_alignment(HorizontalAlignment::Stretch)
-            .slot(ComboBoxSlot::Header, "Gõ qua clipboard")
-            .tooltip("Dán chữ thay vì gửi phím Unicode, cho các ứng dụng Linux (WSLg) không nhận được chữ có dấu.");
-        let paste_key = ComboBox::new()
-            .items_source(PasteKey::ALL.map(PasteKey::name))
-            .selected_index(PasteKey::ALL.iter().position(|k| *k == clipboard.paste_key))
-            .on_selection_changed(context.callback(Message::PasteKey))
-            .is_enabled(clipboard.mode != ClipboardMode::Off)
-            .min_width(0.0)
-            .horizontal_alignment(HorizontalAlignment::Stretch)
-            .slot(ComboBoxSlot::Header, "Phím dán")
-            .tooltip("Terminal Linux thường dùng Ctrl+Shift+V.");
-        Grid::new()
-            .columns([GridLength::STAR, GridLength::STAR])
-            .column_spacing(12.0)
-            .margin(Thickness::new(0.0, 8.0, 0.0, 0.0))
-            .children((cell(0, 0, mode), cell(0, 1, paste_key)))
-    }
-
-    fn macro_group(&self, context: &ViewContext<Self>) -> View {
+    fn macros_page(&self, context: &ViewContext<Self>) -> View {
         let use_macro = self.settings.config.use_macro;
+        let p = self.palette();
 
         let editor = Grid::new()
             .columns([GridLength::Star(1.0), GridLength::Star(2.0), GridLength::Auto, GridLength::Auto])
-            .column_spacing(6.0)
-            .margin(Thickness::new(0.0, 0.0, 0.0, 6.0))
+            .column_spacing(8.0)
+            .margin(Thickness::new(0.0, 0.0, 0.0, 10.0))
             .children((
                 TextBox::new()
                     .grid_column(0)
@@ -662,17 +918,28 @@ impl SettingsWindow {
                     .text(self.macro_content.clone())
                     .placeholder_text("Nội dung")
                     .on_text_changed(context.callback(Message::MacroContent)),
-                Button::new()
-                    .grid_column(2)
-                    .style(ButtonStyle::Accent)
-                    .is_enabled(!self.macro_text.trim().is_empty())
-                    .on_click(context.message(Message::SaveMacro))
-                    .content("Lưu"),
-                Button::new()
-                    .grid_column(3)
-                    .is_enabled(self.macros.contains(self.macro_text.trim()))
-                    .on_click(context.message(Message::RemoveMacro))
-                    .content("Xoá"),
+                self.pressable(
+                    context,
+                    Target::SaveMacro,
+                    Look::new(p.accent, p.accent_line, p.accent, 8.0),
+                    !self.macro_text.trim().is_empty(),
+                    Message::SaveMacro,
+                )
+                .grid_column(2)
+                .height(32.0)
+                .padding(Thickness::xy(18.0, 0.0))
+                .content(label("Lưu", 13.0, FontWeight::SEMI_BOLD, p.on_accent)),
+                self.pressable(
+                    context,
+                    Target::RemoveMacro,
+                    Look::new(p.surface, p.surface_hover, p.line, 8.0),
+                    self.macros.contains(self.macro_text.trim()),
+                    Message::RemoveMacro,
+                )
+                .grid_column(3)
+                .height(32.0)
+                .padding(Thickness::xy(16.0, 0.0))
+                .content(label("Xoá", 13.0, FontWeight::NORMAL, p.muted)),
             ));
 
         let rows = self.macros.iter().map(|entry| {
@@ -680,7 +947,7 @@ impl SettingsWindow {
                 entry.text.clone(),
                 ListViewItem::new().tag(entry.text.clone()).content(
                     Grid::new()
-                        .columns([GridLength::Pixel(90.0), GridLength::STAR])
+                        .columns([GridLength::Pixel(110.0), GridLength::STAR])
                         .column_spacing(8.0)
                         .children((
                             TextBlock::new()
@@ -697,55 +964,213 @@ impl SettingsWindow {
             )
         });
         let list: View = if self.macros.is_empty() {
-            caption("Chưa có từ gõ tắt nào.").margin(Thickness::uniform(4.0)).into()
+            caption("Chưa có từ gõ tắt nào. Thêm một từ ở trên nhé.")
+                .margin(Thickness::uniform(8.0))
+                .into()
         } else {
             ListView::new()
                 .selection_mode(ListViewSelectionMode::Single)
                 .selected_index(self.selected_macro)
                 .on_selection_changed(context.callback(Message::MacroSelected))
-                .max_height(160.0)
+                .max_height(240.0)
                 .collection_slot(ListViewSlot::Items, rows)
         };
+        let list = Border::new()
+            .padding(4.0)
+            .corner_radius(12.0)
+            .border_thickness(1.0)
+            .background(p.surface)
+            .border_brush(p.line)
+            .content(list);
 
-        let options = StackPanel::new().children((
-            self.option(
+        StackPanel::new().children((
+            self.section("TUỲ CHỌN"),
+            self.flag_row(
                 context,
+                Some(glyph::LIGHTNING),
                 Flag::UseMacro,
                 "Bật gõ tắt",
-                "Tự thay thế từ viết tắt khi gõ dấu cách.",
+                "Tự thay từ viết tắt khi bạn gõ dấu cách.",
                 true,
             ),
-            self.option(
+            self.flag_row(
                 context,
+                None,
                 Flag::UseMacroInEnglishMode,
                 "Gõ tắt cả khi ở chế độ tiếng Anh",
-                "Vẫn thay thế từ viết tắt khi tắt tiếng Việt.",
+                "Vẫn thay từ viết tắt khi đang tắt tiếng Việt.",
                 use_macro,
             ),
-            self.option(
+            self.flag_row(
                 context,
+                None,
                 Flag::AutoCapsMacro,
                 "Tự viết hoa theo từ viết tắt",
                 "vn → Việt Nam, Vn → Việt Nam, VN → VIỆT NAM.",
                 use_macro,
             ),
-        ));
-
-        group(
-            &format!("Gõ tắt ({})", self.macros.len()),
-            Grid::new()
-                .columns([GridLength::Star(1.0), GridLength::Star(1.6)])
-                .column_spacing(16.0)
-                .children((
-                    cell(0, 0, options),
-                    cell(0, 1, StackPanel::new().children((editor, list))),
-                )),
-        )
+            self.section(&format!("DANH SÁCH GÕ TẮT ({})", self.macros.len())),
+            editor,
+            list,
+        ))
     }
 
-    /// Version, credits and reset; an error replaces the credits when present.
-    fn footer(&self, context: &ViewContext<Self>) -> View {
-        let left: View = match &self.error {
+    fn advanced_page(&self, context: &ViewContext<Self>) -> View {
+        let spelling = self.settings.config.check_spelling;
+        let ime = self.settings.typing_mode == TypingMode::Ime;
+        let p = self.palette();
+        let autostart = self.switch(
+            context,
+            Target::Autostart,
+            self.autostart,
+            true,
+            "Khởi động cùng Windows",
+            Message::Autostart(!self.autostart),
+        );
+        let typing = self.switch(
+            context,
+            Target::TypingIme,
+            ime,
+            true,
+            "Gõ qua bộ gõ Windows",
+            Message::TypingIme(!ime),
+        );
+        let reset = self
+            .pressable(
+                context,
+                Target::Reset,
+                Look::new(p.surface, p.surface_hover, p.line, 8.0),
+                true,
+                Message::ResetDefaults,
+            )
+            .height(34.0)
+            .padding(Thickness::xy(16.0, 0.0))
+            .margin(Thickness::new(0.0, 24.0, 0.0, 0.0))
+            .horizontal_alignment(HorizontalAlignment::Left)
+            .content(label("Khôi phục mặc định", 13.0, FontWeight::NORMAL, p.muted))
+            .tooltip("Đưa mọi tuỳ chọn về mặc định (không xoá danh sách gõ tắt).");
+
+        StackPanel::new().children((
+            self.section("CHÍNH TẢ"),
+            StackPanel::new().children((
+                self.flag_row(
+                    context,
+                    Some(glyph::FONT),
+                    Flag::CheckSpelling,
+                    "Kiểm tra chính tả",
+                    "Không biến đổi các từ không phải tiếng Việt.",
+                    true,
+                ),
+                self.flag_row(
+                    context,
+                    None,
+                    Flag::RestoreIfWrongSpelling,
+                    "Khôi phục từ sai",
+                    "Gõ \"text\" sẽ giữ nguyên thay vì \"tẽt\".",
+                    spelling,
+                ),
+                self.flag_row(
+                    context,
+                    None,
+                    Flag::AllowConsonantZfwj,
+                    "Cho phép z, f, w, j",
+                    "Chấp nhận các từ mượn bắt đầu bằng z, f, w, j.",
+                    spelling,
+                ),
+                self.flag_row(
+                    context,
+                    None,
+                    Flag::TempOffSpelling,
+                    "Tạm tắt bằng phím Ctrl",
+                    "Nhấn và thả Ctrl để bỏ qua kiểm tra cho từ hiện tại.",
+                    spelling,
+                ),
+                self.flag_row(
+                    context,
+                    None,
+                    Flag::TempOffEngine,
+                    "Tạm tắt bằng phím Alt",
+                    "Nhấn và thả Alt để gõ từ hiện tại không dấu.",
+                    true,
+                ),
+                self.flag_row(
+                    context,
+                    None,
+                    Flag::FixRecommendBrowser,
+                    "Sửa lỗi gợi ý trình duyệt",
+                    "Tránh mất chữ khi thanh địa chỉ tự gợi ý.",
+                    true,
+                ),
+            )),
+            self.section("HỆ THỐNG"),
+            StackPanel::new().children((
+                self.row(
+                    Some(glyph::POWER),
+                    "Khởi động cùng Windows",
+                    "Mở RustKey sẵn mỗi khi bật máy.",
+                    true,
+                    autostart,
+                ),
+                self.row(
+                    Some(glyph::KEYBOARD),
+                    "Gõ qua bộ gõ Windows",
+                    "Ổn định hơn ở ứng dụng đang dùng bàn phím RustKey; các ứng dụng khác vẫn gõ như thường.",
+                    true,
+                    typing,
+                ),
+                self.flag_row(
+                    context,
+                    Some(glyph::VOLUME),
+                    Flag::HotkeyBeep,
+                    "Bíp khi chuyển Việt / Anh",
+                    "Phát tiếng bíp khi đổi ngôn ngữ bằng phím tắt.",
+                    true,
+                ),
+            )),
+            self.section("ỨNG DỤNG LINUX (WSL)"),
+            self.clipboard_options(context),
+            reset,
+        ))
+    }
+
+    /// Clipboard typing mode and the paste shortcut.
+    fn clipboard_options(&self, context: &ViewContext<Self>) -> View {
+        let clipboard = self.settings.clipboard;
+        let mode = ComboBox::new()
+            .items_source(ClipboardMode::ALL.map(ClipboardMode::name))
+            .selected_index(ClipboardMode::ALL.iter().position(|m| *m == clipboard.mode))
+            .on_selection_changed(context.callback(Message::ClipboardMode))
+            .min_width(0.0)
+            .width(170.0)
+            .automation_name("Gõ bằng cách dán");
+        let paste_key = ComboBox::new()
+            .items_source(PasteKey::ALL.map(PasteKey::name))
+            .selected_index(PasteKey::ALL.iter().position(|k| *k == clipboard.paste_key))
+            .on_selection_changed(context.callback(Message::PasteKey))
+            .is_enabled(clipboard.mode != ClipboardMode::Off)
+            .min_width(0.0)
+            .width(170.0)
+            .automation_name("Phím dán");
+        StackPanel::new().children((
+            self.row(
+                Some(glyph::PASTE),
+                "Gõ bằng cách dán",
+                "Giúp gõ có dấu trong ứng dụng Linux chạy qua WSL.",
+                true,
+                mode.into(),
+            ),
+            self.row(
+                None,
+                "Phím dán",
+                "Terminal Linux thường dùng Ctrl+Shift+V.",
+                clipboard.mode != ClipboardMode::Off,
+                paste_key.into(),
+            ),
+        ))
+    }
+
+    fn error_bar(&self, context: &ViewContext<Self>) -> View {
+        match &self.error {
             Some(message) => InfoBar::new()
                 .title("Lỗi")
                 .message(message.clone())
@@ -753,28 +1178,45 @@ impl SettingsWindow {
                 .is_open(true)
                 .is_closable(true)
                 .on_closed(context.message(Message::DismissError))
+                .margin(Thickness::new(0.0, 0.0, 0.0, 16.0))
                 .into(),
-            None => StackPanel::new()
-                .orientation(Orientation::Horizontal)
-                .spacing(4.0)
-                .vertical_alignment(VerticalAlignment::Center)
-                .children((
-                    caption(&format!("Phiên bản {}", env!("CARGO_PKG_VERSION")))
-                        .vertical_alignment(VerticalAlignment::Center),
-                    caption("·").vertical_alignment(VerticalAlignment::Center),
-                    link("GitHub", REPOSITORY_URL),
-                )),
-        };
-        let reset = Button::new()
-            .style(ButtonStyle::Subtle)
-            .on_click(context.message(Message::ResetDefaults))
-            .content("Khôi phục mặc định")
-            .tooltip("Đưa mọi tuỳ chọn về mặc định (không xoá danh sách gõ tắt).");
+            None => View::empty(),
+        }
+    }
 
-        Grid::new()
-            .columns([GridLength::STAR, GridLength::Auto])
-            .column_spacing(12.0)
-            .children((cell(0, 0, left), cell(0, 1, reset)))
+    /// Version and link on the left, a summary of the current mode on the right.
+    fn status_bar(&self) -> View {
+        let config = &self.settings.config;
+        let mut status = format!(
+            "{} · {}",
+            if config.vietnamese { "Tiếng Việt" } else { "Tiếng Anh" },
+            config.input_type.name()
+        );
+        if config.smart_switch {
+            status.push_str(" · Thông minh");
+        }
+        let about = StackPanel::new()
+            .orientation(Orientation::Horizontal)
+            .spacing(4.0)
+            .vertical_alignment(VerticalAlignment::Center)
+            .children((
+                caption(&format!("Phiên bản {}", env!("CARGO_PKG_VERSION")))
+                    .vertical_alignment(VerticalAlignment::Center),
+                caption("·").vertical_alignment(VerticalAlignment::Center),
+                link("GitHub", REPOSITORY_URL),
+            ));
+        Border::new()
+            .padding(Thickness::new(24.0, 2.0, 24.0, 2.0))
+            .border_thickness(Thickness::new(0.0, 1.0, 0.0, 0.0))
+            .border_brush(self.palette().line)
+            .content(
+                Grid::new()
+                    .columns([GridLength::STAR, GridLength::Auto])
+                    .children((
+                        cell(0, 0, about),
+                        cell(0, 1, caption(&status).vertical_alignment(VerticalAlignment::Center)),
+                    )),
+            )
     }
 }
 

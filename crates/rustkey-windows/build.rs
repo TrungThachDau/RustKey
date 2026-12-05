@@ -8,7 +8,7 @@ const CARGO_DIRS: &[&str] = &["build", "deps", "examples", "incremental", ".fing
 /// Deployed by `windows-reactor-setup` for the `WebView2` control, which RustKey doesn't use.
 const UNUSED_FILES: &[&str] = &["microsoft.web.webview2.core.dll"];
 
-fn main() {
+fn main() -> Result<(), Box<dyn Error>> {
     // Deploys the Windows App Runtime next to the executable and embeds a
     // manifest that activates it without the framework package.
     windows_reactor_setup::as_self_contained();
@@ -18,8 +18,9 @@ fn main() {
     embed_resource::compile("rustkey.rc", embed_resource::NONE)
         .manifest_optional()
         .unwrap_or_else(|error| println!("cargo:warning=icon resource not embedded: {error}"));
-    embed_runtime();
+    embed_runtime()?;
     delay_load_dynamic_dependencies();
+    Ok(())
 }
 
 /// `windows-reactor` imports the Windows 11 Dynamic Dependencies API to bootstrap
@@ -34,30 +35,24 @@ fn delay_load_dynamic_dependencies() {
 
 /// Packs the deployed runtime into `OUT_DIR/runtime.bin` so that a single
 /// `rustkey.exe` can be copied to another machine.
-fn embed_runtime() {
-    let Some(out_dir) = std::env::var_os("OUT_DIR").map(PathBuf::from) else {
-        println!("cargo:warning=OUT_DIR is not set");
-        return;
-    };
-    let archive = profile_dir(&out_dir)
-        .ok_or_else(|| "profile directory not found".into())
-        .and_then(|dir| pack(&dir))
-        .unwrap_or_else(|error| {
-            println!("cargo:warning=Windows App Runtime not embedded: {error}");
-            Vec::new()
-        });
-    let compressed = if archive.is_empty() {
-        Vec::new()
-    } else {
-        miniz_oxide::deflate::compress_to_vec(&archive, 9)
-    };
+fn embed_runtime() -> Result<(), Box<dyn Error>> {
+    let out_dir = std::env::var_os("OUT_DIR")
+        .map(PathBuf::from)
+        .ok_or("OUT_DIR is not set")?;
+    let dir = profile_dir(&out_dir).ok_or("profile directory not found")?;
+    let archive = pack(&dir).map_err(|error| {
+        format!(
+            "Windows App Runtime could not be embedded: {error}. \
+             Check the windows-reactor-setup download cache for incomplete packages."
+        )
+    })?;
+    let compressed = miniz_oxide::deflate::compress_to_vec(&archive, 9);
     println!(
         "cargo:rustc-env=RUSTKEY_RUNTIME_ID={:016x}",
         fnv1a(&archive)
     );
-    if let Err(error) = fs::write(out_dir.join("runtime.bin"), compressed) {
-        println!("cargo:warning=cannot write runtime.bin: {error}");
-    }
+    fs::write(out_dir.join("runtime.bin"), compressed)?;
+    Ok(())
 }
 
 /// `target/<profile>`, where `windows-reactor-setup` deploys the runtime.

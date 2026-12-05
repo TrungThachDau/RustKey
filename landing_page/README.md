@@ -50,6 +50,12 @@ Manual deployment requires Cloudflare authentication (`bunx wrangler login`).
 Keep credentials outside the repository. SSR, API routes, and server actions
 are not supported by this static deployment.
 
-The page uses a coworking-space style: an interactive "space tour" of RustKey areas (tray, settings, macros, IME, WSLg), a glassmorphism amenities grid, membership plans (all free, GPL-3.0), and a booking CTA that builds a config "ticket" before opening the download dialog. It also includes an interactive settings preview, guided Telex/VNI examples, and FAQs. The browser examples are illustrative and do not execute RustKey's Rust engine. No account, payment, or backend service is required.
+The page presents RustKey in everyday Vietnamese while highlighting its Rust
+implementation, open-source availability, and WSL support, with an interactive feature
+overview, a colorful utilities grid, a settings preview, guided Telex/VNI
+examples, FAQs, and a direct download CTA. There are no membership plans,
+booking forms, or configuration tickets. The browser examples are illustrative
+and do not execute RustKey's Rust engine. No account, payment, or backend
+service is required.
 
 Download links target the official v0.3.2 release. Update the release URLs in `app/components.tsx` and the release badge in `app/page.tsx` when publishing a new version. Product details are based on the upstream README; Windows support is x64, Windows 10 1809 or later. The unsigned executable may trigger Windows SmartScreen.

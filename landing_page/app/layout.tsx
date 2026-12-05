@@ -4,7 +4,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "RustKey — Gõ tiếng Việt. Mượt từng chạm phím.",
   description:
-    "Bộ gõ tiếng Việt mã nguồn mở viết bằng Rust cho Windows. Telex, VNI, chuyển ngôn ngữ thông minh và giao diện WinUI 3. Tải RustKey miễn phí.",
+    "Bộ gõ tiếng Việt viết bằng Rust cho Windows. Kiểu gõ quen thuộc, gõ tắt và hỗ trợ ứng dụng WSL. Miễn phí, mã nguồn mở, không cần đăng ký.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
