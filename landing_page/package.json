@@ -3,9 +3,10 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --hostname 0.0.0.0",
-    "build": "next build",
-    "start": "next start --hostname 0.0.0.0",
+    "dev": "bun --bun next dev --hostname 0.0.0.0",
+    "build": "bun --bun next build",
+    "start": "wrangler dev --ip 0.0.0.0 --port 3000",
+    "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."
   },
@@ -21,6 +22,7 @@
     "@types/react-dom": "^19.0.0",
     "eslint": "^9.0.0",
     "eslint-config-next": "^16.0.0",
-    "typescript": "^5.7.0"
+    "typescript": "^5.7.0",
+    "wrangler": "^4.171.0"
   }
 }

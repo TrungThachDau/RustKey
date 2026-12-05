@@ -1,0 +1,5 @@
+target/
+landing_page/node_modules
+landing_page/.next
+landing_page/out
+landing_page/.wrangler
