@@ -9,12 +9,11 @@ ported from [OpenKey](https://github.com/tuyenvm/OpenKey) by Mai Vu Tuyen.
 ## Features
 
 - Telex, VNI, Simple Telex 1/2 input methods; new/old tone placement style; free tone marking.
-- Unicode, TCVN3 (ABC), VNI Windows, Unicode composite and Vietnamese Locale CP1258 encodings.
 - Spell checking, automatic restoration of invalid words, temporarily disabling
   spell checking / the input method with Ctrl/Alt.
 - Macros (text shortcuts), auto-capitalized macros, capitalizing the first letter of a sentence.
 - Customizable Vietnamese/English toggle hotkey (default Ctrl + Shift) with a sound cue.
-- Smart switching: remembers the language (and encoding) per application.
+- Smart switching: remembers the language per application.
 - Clipboard typing: pastes text instead of sending Unicode keystrokes, for Linux
   apps running through WSLg (and RemoteApp) that only accept key codes. *Auto*
   mode only applies to `msrdc.exe` windows; *Always* applies to every app. The
@@ -40,7 +39,7 @@ crates/
 ```
 
 - **`rustkey-engine`**: `Engine` is a state machine ported from OpenKey;
-  `Processor` wraps the engine, handles hotkeys, macros and encodings, and
+  `Processor` wraps the engine, handles hotkeys and macros, and
   returns a list of `OutputOp` (`Backspace`, `Char`, `Key`) that any platform
   can replay.
 - **`rustkey-tsf`** (`rustkey_tsf.dll`): an in-process COM server for the Text

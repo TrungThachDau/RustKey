@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
-use rustkey_engine::{CodeTable, Config, MacroTable};
+use rustkey_engine::{Config, MacroTable};
 use serde::{Deserialize, Serialize};
 
 const APP_DIR: &str = "RustKey";
@@ -22,9 +22,6 @@ const MACROS_FILE: &str = "macros.txt";
 pub struct AppMemory {
     /// Language last used in the application.
     pub vietnamese: bool,
-    /// Code table last used in the application (only with "remember code table").
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub code_table: Option<CodeTable>,
 }
 
 /// When typed text is delivered through the clipboard instead of Unicode
@@ -173,9 +170,9 @@ impl Settings {
     }
 }
 
-/// Loads the macro table encoded for `code_table`.
-pub fn load_macros(code_table: CodeTable) -> MacroTable {
-    let mut table = MacroTable::new(code_table);
+/// Loads the macro table.
+pub fn load_macros() -> MacroTable {
+    let mut table = MacroTable::new();
     if let Ok(path) = macros_path()
         && let Ok(text) = fs::read_to_string(path)
     {
@@ -199,10 +196,7 @@ mod tests {
         settings.config.quick_telex = true;
         settings.apps.insert(
             "code.exe".into(),
-            AppMemory {
-                vietnamese: false,
-                code_table: Some(CodeTable::VniWindows),
-            },
+            AppMemory { vietnamese: false },
         );
         let text = serde_json::to_string(&settings)?;
         let parsed: Settings = serde_json::from_str(&text)?;

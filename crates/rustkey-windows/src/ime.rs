@@ -97,6 +97,13 @@ pub fn request(install: bool) {
     std::thread::spawn(move || confirm_and_run(install));
 }
 
+/// Registers the text service without asking, unless it already is.
+pub fn ensure_installed() {
+    if !installed() {
+        std::thread::spawn(|| run_command(true));
+    }
+}
+
 fn confirm_and_run(install: bool) {
     let question = if install {
         "Cài đặt bộ gõ RustKey vào Windows (IME)?\n\nCần quyền quản trị. Ở các ứng dụng hỗ trợ IME, \

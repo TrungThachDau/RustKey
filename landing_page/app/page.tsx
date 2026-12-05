@@ -2,7 +2,7 @@ import {
   ArrowDown, ArrowDownToLine, ArrowRight, ArrowUpRight, Check,
   ChevronDown, Code2, Command, Github, Globe2, Keyboard,
   Layers3, Monitor, MousePointer2, ShieldCheck, Sparkles, Zap,
-  BellRing, CaseUpper, Clipboard, FileType2, Package, Power, SpellCheck, Undo2,
+  BellRing, CaseUpper, Clipboard, Package, Power, SpellCheck, Undo2,
 } from "lucide-react";
 import { BookingCta, DownloadButton, InteractivePreview, MobileMenu, SpaceTour, TypingDemo } from "./components";
 
@@ -10,7 +10,6 @@ const repository = "https://github.com/trungthachdau/rustkey";
 
 const amenities = [
   { icon: Keyboard, title: "Đủ kiểu gõ", text: "Telex, VNI, Simple Telex 1/2. Đặt dấu kiểu mới hoặc cũ, gõ tự do.", tone: "violet" },
-  { icon: FileType2, title: "5 bảng mã", text: "Unicode, TCVN3 (ABC), VNI Windows, Unicode tổ hợp, CP1258.", tone: "pink" },
   { icon: SpellCheck, title: "Kiểm tra chính tả", text: "Tạm tắt chính tả hoặc bộ gõ nhanh bằng Ctrl/Alt khi cần.", tone: "cyan" },
   { icon: Undo2, title: "Tự khôi phục từ sai", text: "Gõ nhầm tiếng Anh? RustKey trả lại đúng chữ bạn định gõ.", tone: "lime" },
   { icon: CaseUpper, title: "Viết hoa đầu câu", text: "Tự viết hoa chữ đầu câu và tự viết hoa macro.", tone: "orange" },
@@ -90,7 +89,7 @@ export default function Home() {
           <div className="section-heading"><div><span className="eyebrow"><span /> NHỎ MÀ CÓ VÕ</span><h2>Mọi thứ bạn cần.<br /><span>Không gì thừa thãi.</span></h2></div><p>Tập trung vào điều quan trọng nhất:<br />một trải nghiệm gõ tiếng Việt thật dễ chịu.</p></div>
           <div className="feature-grid">
             <article className="feature-card feature-telex"><span className="feature-icon"><Keyboard size={23} /></span><h3>Quen tay. Đúng ý.</h3><p>Telex, VNI hay Simple Telex. Chọn kiểu gõ bạn yêu thích, RustKey lo phần còn lại.</p><div className="key-visual"><kbd>a</kbd><kbd>a</kbd><span>→</span><kbd className="result-key">â<span>đúng chất Việt</span></kbd><span className="key-sparkle">✳</span></div><div className="feature-tag">TELEX · VNI · SIMPLE TELEX</div></article>
-            <article className="feature-card feature-smart"><span className="feature-icon"><Layers3 size={23} /></span><h3>Mỗi ứng dụng, một thói quen.</h3><p>Tự nhớ ngôn ngữ và bảng mã theo ứng dụng. Chuyển cửa sổ, không cần chuyển tay.</p><div className="apps-visual"><div><span className="app-square code-square"><Code2 size={19} /></span><span>Code editor</span><b>EN</b></div><div><span className="app-square word-square">W</span><span>Soạn văn bản</span><b className="vi-badge">VI</b></div></div></article>
+            <article className="feature-card feature-smart"><span className="feature-icon"><Layers3 size={23} /></span><h3>Mỗi ứng dụng, một thói quen.</h3><p>Tự nhớ ngôn ngữ theo ứng dụng. Chuyển cửa sổ, không cần chuyển tay.</p><div className="apps-visual"><div><span className="app-square code-square"><Code2 size={19} /></span><span>Code editor</span><b>EN</b></div><div><span className="app-square word-square">W</span><span>Soạn văn bản</span><b className="vi-badge">VI</b></div></div></article>
             <article className="feature-card feature-macro"><span className="feature-icon"><Zap size={23} /></span><h3>Ít phím hơn. Nhiều ý hơn.</h3><p>Gõ tắt thông minh, tự viết hoa. Những câu quen thuộc, chỉ cách bạn vài phím.</p><div className="macro-visual"><kbd>camon</kbd><ArrowDown size={17} /><span>Cảm ơn bạn rất nhiều! <Sparkles size={14} /></span></div></article>
             <article className="feature-card feature-native"><span className="feature-icon"><MousePointer2 size={23} /></span><div><h3>Hòa vào Windows.</h3><p>Giao diện WinUI 3, biểu tượng khay hệ thống và IME (TSF) tùy chọn. Nhỏ gọn, đúng nơi bạn cần.</p></div><span className="native-visual"><Monitor size={38} /><span className="mini-logo"><Command size={17} /></span></span></article>
             <article className="feature-card feature-open"><span className="feature-icon"><Github size={23} /></span><div><h3>Mở mã nguồn. Mở khả năng.</h3><p>Engine độc lập nền tảng, viết bằng Rust. Tự do khám phá, đóng góp và cùng làm tốt hơn.</p></div><a href={repository} target="_blank" rel="noreferrer" aria-label="Khám phá mã nguồn RustKey"><ArrowUpRight size={25} /></a></article>
@@ -127,7 +126,7 @@ export default function Home() {
 
         <section id="start" className="section-shell section-pad getting-started">
           <div className="section-heading"><div><span className="eyebrow"><span /> VÀO VIỆC THÔI</span><h2>Ba bước nhỏ.<br /><span>Sẵn sàng gõ.</span></h2></div><p>Không tài khoản. Không đăng ký.<br />Chỉ bạn và những câu chữ.</p></div>
-          <div className="steps"><article><span className="step-number">01</span><ArrowDownToLine size={24} /><h3>Tải RustKey</h3><p>Một file .exe cho Windows 10 1809 trở lên (x64). Không cần cài thêm runtime.</p></article><article><span className="step-number">02</span><Keyboard size={24} /><h3>Chọn kiểu gõ của bạn</h3><p>Mở cài đặt, chọn Telex hoặc VNI, bảng mã và phím tắt phù hợp với thói quen.</p></article><article><span className="step-number">03</span><Sparkles size={24} /><h3>Để câu chữ tuôn chảy</h3><p>Gõ như bạn vẫn gõ. Dùng Ctrl + Shift để chuyển nhanh giữa tiếng Việt và tiếng Anh.</p></article></div>
+          <div className="steps"><article><span className="step-number">01</span><ArrowDownToLine size={24} /><h3>Tải RustKey</h3><p>Một file .exe cho Windows 10 1809 trở lên (x64). Không cần cài thêm runtime.</p></article><article><span className="step-number">02</span><Keyboard size={24} /><h3>Chọn kiểu gõ của bạn</h3><p>Mở cài đặt, chọn Telex hoặc VNI và phím tắt phù hợp với thói quen.</p></article><article><span className="step-number">03</span><Sparkles size={24} /><h3>Để câu chữ tuôn chảy</h3><p>Gõ như bạn vẫn gõ. Dùng Ctrl + Shift để chuyển nhanh giữa tiếng Việt và tiếng Anh.</p></article></div>
         </section>
 
         <section className="faq section-shell"><div><span className="eyebrow"><span /> CÓ THỂ BẠN MUỐN BIẾT</span><h2>Một vài câu hỏi nhỏ.</h2></div><div className="faq-list">
@@ -137,7 +136,7 @@ export default function Home() {
           <details><summary>Có thể gõ trong ứng dụng WSLg không? <ChevronDown size={18} /></summary><p>Có chế độ gõ qua clipboard cho WSLg và RemoteApp, với phím dán tùy chọn. Chế độ Tự động chỉ bật cho cửa sổ msrdc.exe. Xem README để biết cách cấu hình và giới hạn của IME.</p></details>
         </div></section>
 
-        <section id="booking" className="booking section-shell"><div className="booking-head"><span className="eyebrow"><span /> ĐẶT CHỖ NGAY</span><h2>Giữ một chỗ cho<br /><span>tiếng Việt của bạn.</span></h2><p>Chọn kiểu gõ, bảng mã và cách gõ. Nhận vé, tải RustKey, vào việc.</p></div><BookingCta /></section>
+        <section id="booking" className="booking section-shell"><div className="booking-head"><span className="eyebrow"><span /> ĐẶT CHỖ NGAY</span><h2>Giữ một chỗ cho<br /><span>tiếng Việt của bạn.</span></h2><p>Chọn kiểu gõ và cách gõ. Nhận vé, tải RustKey, vào việc.</p></div><BookingCta /></section>
       </main>
       <footer className="site-footer section-shell"><div><a className="brand" href="#"><span className="brand-mark"><Command size={21} strokeWidth={2.6} /></span>rustkey<span className="brand-dot">.</span></a><p>Một bộ gõ nhỏ. Một tình yêu tiếng Việt lớn.</p></div><div className="footer-links"><a href={repository} target="_blank" rel="noreferrer">GitHub <ArrowUpRight size={13} /></a><a href={`${repository}/issues`} target="_blank" rel="noreferrer">Góp ý & báo lỗi</a><a href={`${repository}#giấy-phép`} target="_blank" rel="noreferrer">GPL-3.0</a></div><span className="footer-credit">Made with Rust & a little <span>♥</span></span></footer>
     </>

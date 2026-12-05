@@ -5,13 +5,11 @@
 //! [`HookState`](crate::HookState) into a flat list of [`OutputOp`]s that a
 //! platform layer simply has to replay.
 
-use crate::code_table::CodeTable;
 use crate::config::Config;
 use crate::engine::{Engine, HookCode, KeyEvent, KeyState, MAX_BUFF};
 use crate::hotkey::{Disposition, HotkeyAction, HotkeyDetector, Modifiers};
 use crate::keys::*;
 use crate::macros::MacroTable;
-use crate::vietnamese::UNICODE_COMPOUND_MARK;
 use crate::{CAPS_MASK, CHAR_CODE_MASK, PURE_CHARACTER_MASK};
 
 /// Invisible character sent before replacements when
@@ -144,43 +142,24 @@ fn is_engine_key(key: KeyCode) -> bool {
         )
 }
 
-/// Collects output operations while keeping track of how many output units
-/// each visible character occupies (needed by multi-unit code tables).
+/// Collects output operations.
 #[derive(Debug, Clone, Default)]
 struct Sink {
     ops: Vec<OutputOp>,
-    sync: Vec<u8>,
 }
 
 impl Sink {
     /// Starts a new output. The previous `ops` were handed to the host, so a
     /// fresh buffer sized for the whole replacement avoids repeated growth.
-    fn begin(&mut self, table: CodeTable, backspaces: usize, chars: usize) {
-        let units = if table.is_multi_unit() { 2 } else { 1 };
+    fn begin(&mut self, backspaces: usize, chars: usize) {
         // +2: optional empty character and the typed key.
-        self.ops = Vec::with_capacity((backspaces + chars) * units + 2);
+        self.ops = Vec::with_capacity(backspaces + chars + 2);
     }
 
-    fn backspaces(&mut self, table: CodeTable, count: i32) {
+    fn backspaces(&mut self, count: i32) {
         if count > 0 && count < MAX_BUFF as i32 {
             for _ in 0..count {
-                self.backspace(table);
-            }
-        }
-    }
-
-    fn backspace(&mut self, table: CodeTable) {
-        self.ops.push(OutputOp::Backspace);
-        if table.is_multi_unit() && self.sync.pop().is_some_and(|len| len > 1) {
-            self.ops.push(OutputOp::Backspace);
-        }
-    }
-
-    fn track(&mut self, table: CodeTable, len: u8) {
-        if table.is_multi_unit() {
-            self.sync.push(len);
-            if self.sync.len() > MAX_BUFF * 4 {
-                self.sync.drain(..MAX_BUFF);
+                self.ops.push(OutputOp::Backspace);
             }
         }
     }
@@ -191,50 +170,25 @@ impl Sink {
         }
     }
 
-    fn empty_char(&mut self, table: CodeTable) {
-        self.track(table, 1);
+    fn empty_char(&mut self) {
         self.ops.push(OutputOp::Char(EMPTY_CHARACTER));
     }
 
-    fn pure_char(&mut self, table: CodeTable, data: u32) {
-        self.track(table, 1);
+    fn pure_char(&mut self, data: u32) {
         if let Some(c) = char::from_u32(data & !PURE_CHARACTER_MASK) {
             self.ops.push(OutputOp::Char(c));
         }
     }
 
-    fn key_code(&mut self, table: CodeTable, data: u32) {
+    fn key_code(&mut self, data: u32) {
         if data & CHAR_CODE_MASK == 0 {
-            self.track(table, 1);
             match key_code_to_char(data) {
                 Some(c) => self.ops.push(OutputOp::Char(c)),
                 None => self.ops.push(OutputOp::Key(data as KeyCode)),
             }
             return;
         }
-        let code = data as u16;
-        match table {
-            CodeTable::Unicode => self.push_unit(code),
-            CodeTable::Tcvn3 | CodeTable::VniWindows | CodeTable::Cp1258 => {
-                let [low, high] = code.to_le_bytes();
-                self.push_unit(u16::from(low));
-                if high > 32 {
-                    self.track(table, 2);
-                    self.push_unit(u16::from(high));
-                } else {
-                    self.track(table, 1);
-                }
-            }
-            CodeTable::UnicodeCompound => {
-                let mark = usize::from(code >> 13);
-                self.track(table, if mark > 0 { 2 } else { 1 });
-                self.push_unit(code & 0x1FFF);
-                if let Some(&combining) = mark.checked_sub(1).and_then(|i| UNICODE_COMPOUND_MARK.get(i))
-                {
-                    self.push_unit(combining);
-                }
-            }
-        }
+        self.push_unit(data as u16);
     }
 }
 
@@ -313,7 +267,6 @@ impl Processor {
     /// Forgets the current word (e.g. on focus change).
     pub fn reset(&mut self) {
         self.engine.start_new_session();
-        self.sink.sync.clear();
     }
 
     /// Forgets the current word and the modifier state (e.g. after the
@@ -332,7 +285,6 @@ impl Processor {
         } else {
             self.engine.english_mode(KeyState::MouseDown, 0, false, false);
         }
-        self.sink.sync.clear();
     }
 
     /// Convenience wrapper for [`Processor::handle_key`] with a key press.
@@ -436,7 +388,6 @@ impl Processor {
 
     /// Converts the engine state into output operations.
     fn emit(&mut self, typed: u32) -> Output {
-        let table = self.engine.config().code_table;
         let fix_browser = self.engine.config().fix_recommend_browser;
         let state = self.engine.state();
         let code = state.code;
@@ -446,18 +397,6 @@ impl Processor {
 
         match code {
             HookCode::DoNothing | HookCode::BreakWord => {
-                if table.is_multi_unit() {
-                    match ext_code {
-                        1 => self.sink.sync.clear(),
-                        2 => {
-                            if self.sink.sync.pop().is_some_and(|len| len > 1) {
-                                self.sink.ops.push(OutputOp::Backspace);
-                            }
-                        }
-                        3 => self.sink.track(table, 1),
-                        _ => {}
-                    }
-                }
                 return Output {
                     ops: std::mem::take(&mut self.sink.ops),
                     ..Output::pass_through()
@@ -469,17 +408,17 @@ impl Processor {
                     .min(MAX_BUFF);
                 let new_chars = &state.char_data[..count];
                 self.sink
-                    .begin(table, usize::try_from(backspaces).unwrap_or(0), count);
+                    .begin(usize::try_from(backspaces).unwrap_or(0), count);
                 if fix_browser && ext_code != 4 {
-                    self.sink.empty_char(table);
+                    self.sink.empty_char();
                     backspaces += 1;
                 }
-                self.sink.backspaces(table, backspaces);
+                self.sink.backspaces(backspaces);
                 for &data in new_chars.iter().rev() {
-                    self.sink.key_code(table, data);
+                    self.sink.key_code(data);
                 }
                 if code != HookCode::WillProcess {
-                    self.sink.key_code(table, typed);
+                    self.sink.key_code(typed);
                 }
                 if code == HookCode::RestoreAndStartNewSession {
                     self.engine.start_new_session();
@@ -488,20 +427,20 @@ impl Processor {
             HookCode::ReplaceMacro => {
                 let data = &state.macro_data;
                 self.sink
-                    .begin(table, usize::try_from(backspaces).unwrap_or(0), data.len());
+                    .begin(usize::try_from(backspaces).unwrap_or(0), data.len());
                 if fix_browser {
-                    self.sink.empty_char(table);
+                    self.sink.empty_char();
                     backspaces += 1;
                 }
-                self.sink.backspaces(table, backspaces);
+                self.sink.backspaces(backspaces);
                 for &value in data {
                     if value & PURE_CHARACTER_MASK != 0 {
-                        self.sink.pure_char(table, value);
+                        self.sink.pure_char(value);
                     } else {
-                        self.sink.key_code(table, value);
+                        self.sink.key_code(value);
                     }
                 }
-                self.sink.key_code(table, typed);
+                self.sink.key_code(typed);
             }
         }
         Output {

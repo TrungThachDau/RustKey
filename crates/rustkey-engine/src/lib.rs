@@ -38,7 +38,6 @@ mod macros;
 mod processor;
 mod vietnamese;
 
-pub use code_table::CodeTable;
 pub use config::{Config, InputType};
 pub use engine::{Engine, HookCode, HookState, KeyEvent, KeyState, MAX_BUFF};
 pub use hotkey::{Disposition, Hotkey, HotkeyAction, HotkeyDetector, Modifiers};

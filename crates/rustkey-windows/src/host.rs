@@ -113,9 +113,8 @@ impl Host {
         let config = self.config();
         let language = if config.vietnamese { "Tiếng Việt" } else { "English" };
         format!(
-            "RustKey – {language}\n{} · {}",
-            config.input_type.name(),
-            config.code_table.name()
+            "RustKey – {language}\n{}",
+            config.input_type.name()
         )
     }
 
@@ -129,7 +128,6 @@ impl Host {
             vietnamese: config.vietnamese,
             hotkey: config.switch_hotkey.to_string(),
             input_type: config.input_type,
-            code_table: config.code_table,
             check_spelling: config.check_spelling,
             use_macro: config.use_macro,
             smart_switch: config.smart_switch,
@@ -144,30 +142,24 @@ impl Host {
         }
     }
 
-    /// Stores the current language/code table for the active application.
+    /// Stores the current language for the active application.
     /// Returns `true` if the memory changed.
     fn remember_app(&mut self) -> bool {
         let Some(app) = self.current_app.clone() else {
             return false;
         };
         let config = self.processor.config();
-        if !config.smart_switch && !config.remember_code_table {
+        if !config.smart_switch {
             return false;
         }
         let memory = AppMemory {
             vietnamese: config.vietnamese,
-            code_table: config.remember_code_table.then_some(config.code_table),
         };
         self.settings.apps.insert(app, memory) != Some(memory)
     }
 
     /// Applies a new configuration, persists it and updates the icon.
     fn apply_config(&mut self, config: Config) {
-        if config.code_table != self.processor.macros().code_table() {
-            let mut macros = self.processor.macros().clone();
-            macros.set_code_table(config.code_table);
-            self.processor.set_macros(macros);
-        }
         self.processor.set_config(config.clone());
         self.settings.config = config;
         self.remember_app();
@@ -193,7 +185,7 @@ impl Host {
         let was_vietnamese = self.config().vietnamese;
         self.settings = Settings::load();
         let config = self.settings.config.clone();
-        self.processor.set_macros(load_macros(config.code_table));
+        self.processor.set_macros(load_macros());
         self.processor.set_config(config);
         // The language was switched from the settings window: remember it for
         // the application the user came from, or smart switch would undo it.
@@ -219,20 +211,13 @@ impl Host {
         self.current_app = Some(app.clone());
 
         let config = self.config();
-        if !config.smart_switch && !config.remember_code_table {
+        if !config.smart_switch {
             return;
         }
         match self.settings.apps.get(&app).copied() {
             Some(memory) => {
                 let mut new_config = config.clone();
-                if config.smart_switch {
-                    new_config.vietnamese = memory.vietnamese;
-                }
-                if config.remember_code_table
-                    && let Some(table) = memory.code_table
-                {
-                    new_config.code_table = table;
-                }
+                new_config.vietnamese = memory.vietnamese;
                 if new_config != *config {
                     self.apply_config(new_config);
                 }
@@ -310,7 +295,6 @@ impl Host {
         match command {
             MenuCommand::ToggleLanguage => self.update_config(|c| c.vietnamese = !c.vietnamese),
             MenuCommand::InputType(input_type) => self.update_config(|c| c.input_type = input_type),
-            MenuCommand::CodeTable(table) => self.update_config(|c| c.code_table = table),
             MenuCommand::ToggleSpelling => self.update_config(|c| c.check_spelling = !c.check_spelling),
             MenuCommand::ToggleMacro => self.update_config(|c| c.use_macro = !c.use_macro),
             MenuCommand::ToggleSmartSwitch => self.update_config(|c| c.smart_switch = !c.smart_switch),
@@ -321,6 +305,9 @@ impl Host {
                     TypingMode::Ime => TypingMode::Hook,
                     TypingMode::Hook => TypingMode::Ime,
                 };
+                if self.settings.typing_mode == TypingMode::Ime {
+                    ime::ensure_installed();
+                }
                 self.save();
             }
             MenuCommand::Exit => {
@@ -588,7 +575,7 @@ pub fn run(show_settings: bool) -> Result<()> {
     let hwnd = create_window()?;
     let settings = Settings::load();
     let mut processor = Processor::new(settings.config.clone());
-    processor.set_macros(load_macros(settings.config.code_table));
+    processor.set_macros(load_macros());
     let own_exe = std::env::current_exe()
         .ok()
         .and_then(|path| win::file_name_lower(&path));

@@ -13,7 +13,7 @@
 
 use std::collections::VecDeque;
 
-use crate::code_table::{self, CodeTable};
+use crate::code_table;
 use crate::config::{Config, InputType};
 use crate::keys::*;
 use crate::macros::MacroTable;
@@ -170,11 +170,11 @@ pub struct HookState {
     pub macro_data: Vec<u32>,
 }
 
-/// Converts an engine value into its encoded character for `table`.
+/// Converts an engine value into its Unicode character.
 ///
 /// Values without a matching character are returned unchanged; encoded values
 /// carry [`CHAR_CODE_MASK`].
-pub(crate) fn character_code(data: u32, table: CodeTable) -> u32 {
+pub(crate) fn character_code(data: u32) -> u32 {
     let caps_elem: usize = if data & CAPS_MASK != 0 { 0 } else { 1 };
     let mut key = data & CHAR_MASK;
     if data & MARK_MASK != 0 {
@@ -198,7 +198,7 @@ pub(crate) fn character_code(data: u32, table: CodeTable) -> u32 {
         } else if data & TONEW_MASK != 0 {
             key |= TONEW_MASK;
         }
-        let Some(row) = code_table::lookup(table, key) else {
+        let Some(row) = code_table::lookup(key) else {
             return data;
         };
         usize::try_from(mark_elem)
@@ -206,7 +206,7 @@ pub(crate) fn character_code(data: u32, table: CodeTable) -> u32 {
             .and_then(|index| row.get(index))
             .map_or(data, |&c| u32::from(c) | CHAR_CODE_MASK)
     } else {
-        let Some(row) = code_table::lookup(table, key) else {
+        let Some(row) = code_table::lookup(key) else {
             return data;
         };
         let index = if data & TONE_MASK != 0 {
@@ -337,7 +337,7 @@ impl Default for Engine {
 impl Engine {
     /// Creates an engine with the given configuration and no macros.
     pub fn new(config: Config) -> Self {
-        let macros = MacroTable::new(config.code_table);
+        let macros = MacroTable::new();
         Self {
             spell_check: config.check_spelling,
             use_spell_checking_before: config.check_spelling,
@@ -375,18 +375,14 @@ impl Engine {
 
     /// Replaces the configuration, updating dependent state.
     pub fn set_config(&mut self, config: Config) {
-        let table_changed = config.code_table != self.config.code_table;
         let spelling_changed = config.check_spelling != self.config.check_spelling;
         let input_changed = config.input_type != self.config.input_type;
         self.config = config;
-        if table_changed {
-            self.macros.set_code_table(self.config.code_table);
-        }
         if spelling_changed {
             self.spell_check = self.config.check_spelling;
             self.use_spell_checking_before = self.config.check_spelling;
         }
-        if table_changed || input_changed {
+        if input_changed {
             self.start_new_session();
         }
     }
@@ -396,9 +392,8 @@ impl Engine {
         &self.macros
     }
 
-    /// Replaces the macro table (its code table is adapted to the configuration).
-    pub fn set_macros(&mut self, mut macros: MacroTable) {
-        macros.set_code_table(self.config.code_table);
+    /// Replaces the macro table.
+    pub fn set_macros(&mut self, macros: MacroTable) {
         self.macros = macros;
     }
 
@@ -417,9 +412,9 @@ impl Engine {
         self.spell_check
     }
 
-    /// Encodes an engine value using the configured code table.
+    /// Encodes an engine value as a Unicode character.
     pub fn character_code(&self, data: u32) -> u32 {
-        character_code(data, self.config.code_table)
+        character_code(data)
     }
 
     /// Toggles spell checking until the next word break.
@@ -494,7 +489,7 @@ impl Engine {
     }
 
     fn get(&self, data: u32) -> u32 {
-        character_code(data, self.config.code_table)
+        character_code(data)
     }
 
     // ---------------------------------------------------------------------

@@ -58,7 +58,7 @@ struct State {
 impl State {
     fn new() -> Self {
         let config = store::load_config();
-        let macros = store::load_macros(config.code_table);
+        let macros = store::load_macros();
         Self {
             thread_mgr: None,
             client_id: 0,
@@ -83,7 +83,7 @@ impl State {
             self.settings_stamp = stamp;
             self.ime_enabled = store::ime_enabled();
             let config = store::load_config();
-            let macros = store::load_macros(config.code_table);
+            let macros = store::load_macros();
             self.session.reload(config, macros);
         }
     }

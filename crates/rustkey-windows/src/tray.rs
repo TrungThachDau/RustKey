@@ -3,7 +3,7 @@
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
 
-use rustkey_engine::{CodeTable, InputType};
+use rustkey_engine::InputType;
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
@@ -149,7 +149,6 @@ pub struct MenuState {
     pub vietnamese: bool,
     pub hotkey: String,
     pub input_type: InputType,
-    pub code_table: CodeTable,
     pub check_spelling: bool,
     pub use_macro: bool,
     pub smart_switch: bool,
@@ -164,7 +163,6 @@ pub struct MenuState {
 pub enum MenuCommand {
     ToggleLanguage,
     InputType(InputType),
-    CodeTable(CodeTable),
     ToggleSpelling,
     ToggleMacro,
     ToggleSmartSwitch,
@@ -186,7 +184,6 @@ const ID_IME_INSTALL: usize = 7;
 const ID_IME_UNINSTALL: usize = 8;
 const ID_TYPING_MODE: usize = 9;
 const ID_INPUT_TYPE: usize = 100;
-const ID_CODE_TABLE: usize = 200;
 
 impl MenuCommand {
     fn from_id(id: usize) -> Option<Self> {
@@ -200,7 +197,6 @@ impl MenuCommand {
             ID_IME_UNINSTALL => Self::ToggleIme(false),
             ID_TYPING_MODE => Self::ToggleTypingMode,
             ID_EXIT => Self::Exit,
-            _ if id >= ID_CODE_TABLE => Self::CodeTable(CodeTable::from_index(id - ID_CODE_TABLE)?),
             _ if id >= ID_INPUT_TYPE => {
                 Self::InputType(*InputType::ALL.get(id - ID_INPUT_TYPE)?)
             }
@@ -260,12 +256,6 @@ pub fn show_menu(hwnd: HWND, state: &MenuState) -> Option<MenuCommand> {
     }
     menu.submenu(input_types, &format!("Kiểu gõ: {}", state.input_type.name()));
 
-    let code_tables = Menu::new();
-    for table in CodeTable::ALL {
-        code_tables.item(ID_CODE_TABLE + table.index(), table.name(), table == state.code_table);
-    }
-    menu.submenu(code_tables, &format!("Bảng mã: {}", state.code_table.name()));
-
     menu.separator();
     menu.item(ID_SPELLING, "Kiểm tra chính tả", state.check_spelling);
     menu.item(ID_MACRO, "Gõ tắt", state.use_macro);
@@ -315,11 +305,7 @@ mod tests {
             MenuCommand::from_id(ID_INPUT_TYPE + 1),
             Some(MenuCommand::InputType(InputType::Vni))
         );
-        assert_eq!(
-            MenuCommand::from_id(ID_CODE_TABLE + 2),
-            Some(MenuCommand::CodeTable(CodeTable::VniWindows))
-        );
-        assert_eq!(MenuCommand::from_id(ID_CODE_TABLE + 99), None);
+        assert_eq!(MenuCommand::from_id(ID_INPUT_TYPE + 99), None);
         assert_eq!(MenuCommand::from_id(0), None);
     }
 }

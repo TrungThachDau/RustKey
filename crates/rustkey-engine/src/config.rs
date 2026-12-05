@@ -1,6 +1,5 @@
 //! User configurable options.
 
-use crate::CodeTable;
 use crate::hotkey::Hotkey;
 
 /// Typing method.
@@ -47,8 +46,6 @@ pub struct Config {
     pub vietnamese: bool,
     /// Typing method.
     pub input_type: InputType,
-    /// Output encoding.
-    pub code_table: CodeTable,
     /// Allow placing tone marks anywhere ("bỏ dấu tự do").
     pub free_mark: bool,
     /// Check spelling and stop transforming invalid words.
@@ -81,8 +78,6 @@ pub struct Config {
     pub quick_end_consonant: bool,
     /// Remember the language per application.
     pub smart_switch: bool,
-    /// Remember the code table per application.
-    pub remember_code_table: bool,
     /// Hotkey switching between Vietnamese and English.
     pub switch_hotkey: Hotkey,
 }
@@ -92,7 +87,6 @@ impl Default for Config {
         Self {
             vietnamese: true,
             input_type: InputType::Telex,
-            code_table: CodeTable::Unicode,
             free_mark: false,
             check_spelling: true,
             modern_orthography: true,
@@ -109,7 +103,6 @@ impl Default for Config {
             quick_start_consonant: false,
             quick_end_consonant: false,
             smart_switch: true,
-            remember_code_table: false,
             switch_hotkey: Hotkey::default(),
         }
     }

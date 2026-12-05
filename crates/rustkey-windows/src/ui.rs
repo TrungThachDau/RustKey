@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use rustkey_engine::{CodeTable, Config, InputType, MacroTable, keys};
+use rustkey_engine::{Config, InputType, MacroTable, keys};
 use windows_reactor::*;
 
 use crate::settings::{self, ClipboardMode, PasteKey, Settings, TypingMode};
@@ -47,7 +47,6 @@ pub enum Flag {
     QuickStartConsonant,
     QuickEndConsonant,
     SmartSwitch,
-    RememberCodeTable,
     HotkeyControl,
     HotkeyAlt,
     HotkeyShift,
@@ -74,7 +73,6 @@ macro_rules! flag_field {
             Flag::QuickStartConsonant => $($borrow)+ $config.quick_start_consonant,
             Flag::QuickEndConsonant => $($borrow)+ $config.quick_end_consonant,
             Flag::SmartSwitch => $($borrow)+ $config.smart_switch,
-            Flag::RememberCodeTable => $($borrow)+ $config.remember_code_table,
             Flag::HotkeyControl => $($borrow)+ $config.switch_hotkey.control,
             Flag::HotkeyAlt => $($borrow)+ $config.switch_hotkey.alt,
             Flag::HotkeyShift => $($borrow)+ $config.switch_hotkey.shift,
@@ -117,7 +115,6 @@ pub enum Message {
     SettingsChanged,
     Flag(Flag, bool),
     InputType(Option<usize>),
-    CodeTable(Option<usize>),
     HotkeyKey(Option<usize>),
     ClipboardMode(Option<usize>),
     PasteKey(Option<usize>),
@@ -199,7 +196,7 @@ impl Component for SettingsWindow {
     fn create(_input: &SettingsInput, context: &ComponentContext<Self>) -> Self {
         Self::watch_settings(context);
         let settings = Settings::load();
-        let macros = settings::load_macros(settings.config.code_table);
+        let macros = settings::load_macros();
         Self {
             settings,
             macros,
@@ -235,13 +232,6 @@ impl Component for SettingsWindow {
                     self.change_config(|config| config.input_type = input_type);
                 }
             }
-            Message::CodeTable(index) => {
-                if let Some(table) = index.and_then(CodeTable::from_index)
-                    && table != self.settings.config.code_table
-                {
-                    self.change_config(|config| config.code_table = table);
-                }
-            }
             Message::HotkeyKey(index) => {
                 if let Some(key) = index.and_then(|i| hotkey_keys().get(i).copied())
                     && key != self.settings.config.switch_hotkey.key
@@ -273,6 +263,9 @@ impl Component for SettingsWindow {
             Message::TypingIme(ime) => {
                 let mode = if ime { TypingMode::Ime } else { TypingMode::Hook };
                 if mode != self.settings.typing_mode {
+                    if ime {
+                        crate::ime::ensure_installed();
+                    }
                     self.change_settings(|settings| settings.typing_mode = mode);
                 }
             }
@@ -443,7 +436,7 @@ impl SettingsWindow {
             .tooltip(tip)
     }
 
-    /// Language switch, input method, code table and the switch hotkey.
+    /// Language switch, input method and the switch hotkey.
     fn main_bar(&self, context: &ViewContext<Self>) -> View {
         let config = &self.settings.config;
         let keys = hotkey_keys();
@@ -463,13 +456,6 @@ impl SettingsWindow {
             .min_width(0.0)
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .slot(ComboBoxSlot::Header, "Kiểu gõ");
-        let code_table = ComboBox::new()
-            .items_source(CodeTable::ALL.map(CodeTable::name))
-            .selected_index(config.code_table.index())
-            .on_selection_changed(context.callback(Message::CodeTable))
-            .min_width(0.0)
-            .horizontal_alignment(HorizontalAlignment::Stretch)
-            .slot(ComboBoxSlot::Header, "Bảng mã");
         let hotkey = StackPanel::new()
             .orientation(Orientation::Horizontal)
             .spacing(4.0)
@@ -493,20 +479,19 @@ impl SettingsWindow {
                     .on_selection_changed(context.callback(Message::HotkeyKey))
                     .vertical_alignment(VerticalAlignment::Center)
                     .min_width(0.0)
-                    .width(96.0),
+                    .width(124.0),
             ));
 
         card(
             Grid::new()
-                .columns([GridLength::STAR, GridLength::STAR, GridLength::STAR])
+                .columns([GridLength::STAR, GridLength::STAR])
                 .rows([GridLength::Auto, GridLength::Auto])
                 .column_spacing(20.0)
                 .row_spacing(14.0)
                 .children((
                     cell(0, 0, language),
                     cell(0, 1, input_type),
-                    cell(0, 2, code_table),
-                    Border::new().grid_row(1).grid_column_span(3).content(hotkey),
+                    Border::new().grid_row(1).grid_column_span(2).content(hotkey),
                 )),
         )
     }
@@ -623,13 +608,6 @@ impl SettingsWindow {
                     Flag::SmartSwitch,
                     "Nhớ ngôn ngữ theo ứng dụng",
                     "Tự chuyển Việt / Anh theo từng ứng dụng đã dùng.",
-                    true,
-                ),
-                self.option(
-                    context,
-                    Flag::RememberCodeTable,
-                    "Nhớ bảng mã theo ứng dụng",
-                    "Tự chuyển bảng mã theo từng ứng dụng đã dùng.",
                     true,
                 ),
                 self.clipboard_options(context),
@@ -825,7 +803,7 @@ fn write_icon() -> Option<&'static str> {
 mod tests {
     use super::*;
 
-    const ALL_FLAGS: [Flag; 22] = [
+    const ALL_FLAGS: [Flag; 21] = [
         Flag::FreeMark,
         Flag::CheckSpelling,
         Flag::ModernOrthography,
@@ -842,7 +820,6 @@ mod tests {
         Flag::QuickStartConsonant,
         Flag::QuickEndConsonant,
         Flag::SmartSwitch,
-        Flag::RememberCodeTable,
         Flag::HotkeyControl,
         Flag::HotkeyAlt,
         Flag::HotkeyShift,

@@ -438,6 +438,3 @@ pub(crate) fn quick_telex(key: u16) -> Option<[u16; 2]> {
         _ => None,
     }
 }
-
-/// Combining marks (sắc, huyền, hỏi, ngã, nặng) for Unicode compound output.
-pub(crate) const UNICODE_COMPOUND_MARK: [u16; 5] = [0x0301, 0x0300, 0x0309, 0x0303, 0x0323];
