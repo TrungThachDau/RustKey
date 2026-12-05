@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use rustkey_engine::keys::{self, KeyCode, char_to_key_code};
-use rustkey_engine::{CAPS_MASK, CodeTable, Config, InputType, KeyInput, MacroTable, Processor};
+use rustkey_engine::{CAPS_MASK, Config, InputType, KeyInput, MacroTable, Processor};
 
 /// Types `input` and returns the resulting text. `\u{8}` is backspace.
 fn type_text(processor: &mut Processor, input: &str) -> String {
@@ -136,7 +136,7 @@ fn upper_case_stroke_d() {
 #[test]
 fn macro_is_expanded() {
     let mut processor = telex();
-    let mut macros = MacroTable::new(CodeTable::Unicode);
+    let mut macros = MacroTable::new();
     macros.add("vn", "Việt Nam").unwrap();
     processor.set_macros(macros);
     assert_eq!(type_text(&mut processor, "vn "), "Việt Nam ");
@@ -149,7 +149,7 @@ fn macro_is_expanded_in_english_mode() {
         c.vietnamese = false;
         c.use_macro_in_english_mode = true;
     });
-    let mut macros = MacroTable::new(CodeTable::Unicode);
+    let mut macros = MacroTable::new();
     macros.add("ko", "không").unwrap();
     processor.set_macros(macros);
     assert_eq!(type_text(&mut processor, "ko ok "), "không ok ");
@@ -184,23 +184,6 @@ fn control_shortcuts_are_not_transformed() {
     assert!(output.ops.is_empty());
     processor.handle_key(KeyInput::up(keys::KEY_S));
     processor.handle_key(KeyInput::up(keys::KEY_LEFT_CONTROL));
-}
-
-#[test]
-fn vni_windows_table_tracks_two_byte_characters() {
-    let mut processor = with(|c| c.code_table = CodeTable::VniWindows);
-    let mut text = type_text(&mut processor, "vieetj");
-    // "ệ" is two units in VNI Windows.
-    assert_eq!(text.chars().count(), 5);
-    type_into(&mut processor, &mut text, "\u{8}\u{8}");
-    // Deleting "t" then "ệ" must remove both units of "ệ".
-    assert_eq!(text, "vi");
-}
-
-#[test]
-fn unicode_compound_table_uses_combining_marks() {
-    let mut processor = with(|c| c.code_table = CodeTable::UnicodeCompound);
-    assert_eq!(type_text(&mut processor, "vieetj "), "viê\u{323}t ");
 }
 
 #[test]

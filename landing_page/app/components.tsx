@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { ArrowDownToLine, ArrowRight, Check, Command, ExternalLink, Globe2, Keyboard, Menu, Monitor, Play, RotateCcw, Settings2, ShieldCheck, X, Zap } from "lucide-react";
+import { ArrowDownToLine, ArrowRight, Check, Command, ExternalLink, Keyboard, Menu, Monitor, Play, RotateCcw, Settings2, ShieldCheck, X, Zap } from "lucide-react";
 
 const releaseUrl = "https://github.com/TrungThachDau/RustKey/releases/tag/0.3.2";
 const downloadUrl = "https://github.com/TrungThachDau/RustKey/releases/download/0.3.2/rustkey.exe";
@@ -48,7 +48,6 @@ export function InteractivePreview() {
       <div className="app-content">
         <div className="app-title"><div><h2>Cứ gõ. RustKey lo.</h2><p>Bộ gõ của bạn, theo cách của bạn.</p></div><button className={`language-switch ${vietnamese ? "" : "is-english"}`} onClick={() => setVietnamese(!vietnamese)} aria-label="Chuyển ngôn ngữ xem trước" aria-pressed={vietnamese}><span>VI</span><span>EN</span></button></div>
         <div className="setting-label">KIỂU GÕ</div><div className="mode-selector">{(["Telex", "VNI"] as const).map((item) => <button key={item} className={mode === item ? "selected" : ""} onClick={() => setMode(item)} aria-pressed={mode === item}><Keyboard size={16} />{item}{mode === item && <span><Check size={12} /></span>}</button>)}</div>
-        <div className="app-setting"><span><Globe2 size={16} /> Bảng mã</span><b>Unicode <span>⌄</span></b></div>
         <div className="app-setting"><span><Zap size={16} /> Chuyển thông minh</span><button className={`toggle ${smart ? "on" : ""}`} role="switch" aria-checked={smart} aria-label="Chuyển thông minh trong bản xem trước" onClick={() => setSmart(!smart)}><span /></button></div>
         <div className="preview-note"><span className="live-dot" /><span>{vietnamese ? "Sẵn sàng gõ tiếng Việt" : "Đang ở chế độ tiếng Anh"}</span><kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd></div>
         <div className="app-bottom"><span>GIAO DIỆN XEM TRƯỚC</span><span>{mode} · {smart ? "Thông minh" : "Thủ công"}</span></div>
@@ -133,17 +132,14 @@ export function SpaceTour() {
 
 const bookingOptions = {
   method: ["Telex", "VNI", "Simple Telex"],
-  charset: ["Unicode", "TCVN3 (ABC)", "VNI Windows", "Unicode tổ hợp", "CP1258"],
   mode: ["Hook bàn phím", "IME (TSF)"],
 } as const;
 
 export function BookingCta() {
   const [method, setMethod] = useState<string>(bookingOptions.method[0]);
-  const [charset, setCharset] = useState<string>(bookingOptions.charset[0]);
   const [mode, setMode] = useState<string>(bookingOptions.mode[0]);
   const groups = [
     { label: "Kiểu gõ", values: bookingOptions.method, value: method, set: setMethod },
-    { label: "Bảng mã", values: bookingOptions.charset, value: charset, set: setCharset },
     { label: "Cách gõ", values: bookingOptions.mode, value: mode, set: setMode },
   ];
   return (
@@ -154,7 +150,7 @@ export function BookingCta() {
       <div className="booking-ticket">
         <span className="ticket-label">VÉ VÀO CỬA · MIỄN PHÍ</span>
         <h3>Chỗ ngồi của bạn<br />đã sẵn sàng.</h3>
-        <dl><div><dt>Kiểu gõ</dt><dd>{method}</dd></div><div><dt>Bảng mã</dt><dd>{charset}</dd></div><div><dt>Cách gõ</dt><dd>{mode}</dd></div><div><dt>Chuyển Việt/Anh</dt><dd>Ctrl + Shift</dd></div></dl>
+        <dl><div><dt>Kiểu gõ</dt><dd>{method}</dd></div><div><dt>Cách gõ</dt><dd>{mode}</dd></div><div><dt>Chuyển Việt/Anh</dt><dd>Ctrl + Shift</dd></div></dl>
         <DownloadButton />
         <p>Cấu hình chọn ở đây là gợi ý; bạn đặt lại trong cửa sổ cài đặt sau khi tải.{mode === "IME (TSF)" && " IME cần thêm rustkey_tsf.dll và quyền Administrator."}</p>
       </div>

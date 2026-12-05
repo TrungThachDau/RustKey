@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::code_table::{self, CodeTable, TABLE_KEYS};
+use crate::code_table::{self, TABLE_KEYS};
 use crate::engine::character_code;
 use crate::keys::{char_to_key_code, key_code_to_char};
 use crate::{CAPS_MASK, CHAR_CODE_MASK, PURE_CHARACTER_MASK};
@@ -33,12 +33,11 @@ pub struct MacroEntry {
 /// Collection of macros keyed by their encoded abbreviation.
 #[derive(Debug, Clone, Default)]
 pub struct MacroTable {
-    table: CodeTable,
     map: BTreeMap<Vec<u32>, MacroEntry>,
 }
 
-/// Converts text into engine values for the given code table.
-fn convert(text: &str, table: CodeTable) -> Vec<u32> {
+/// Converts text into engine values.
+fn convert(text: &str) -> Vec<u32> {
     text.chars()
         .map(|c| {
             if let Some(code) = char_to_key_code(c) {
@@ -46,18 +45,11 @@ fn convert(text: &str, table: CodeTable) -> Vec<u32> {
             }
             if let Ok(unit) = u16::try_from(u32::from(c))
                 && unit != 0
+                && TABLE_KEYS
+                    .iter()
+                    .any(|&key| code_table::lookup(key).is_some_and(|row| row.contains(&unit)))
             {
-                for &key in &TABLE_KEYS {
-                    let Some(unicode_row) = code_table::lookup(CodeTable::Unicode, key) else {
-                        continue;
-                    };
-                    if let Some(position) = unicode_row.iter().position(|&v| v == unit)
-                        && let Some(&encoded) =
-                            code_table::lookup(table, key).and_then(|row| row.get(position))
-                    {
-                        return u32::from(encoded) | CHAR_CODE_MASK;
-                    }
-                }
+                return u32::from(unit) | CHAR_CODE_MASK;
             }
             u32::from(c) | PURE_CHARACTER_MASK
         })
@@ -65,7 +57,7 @@ fn convert(text: &str, table: CodeTable) -> Vec<u32> {
 }
 
 /// Changes the case of an engine value. Returns `true` if the value changed.
-fn modify_case(code: &mut u32, upper: bool, table: CodeTable) -> bool {
+fn modify_case(code: &mut u32, upper: bool) -> bool {
     let original = *code;
     if *code & PURE_CHARACTER_MASK != 0 {
         return false;
@@ -80,7 +72,7 @@ fn modify_case(code: &mut u32, upper: bool, table: CodeTable) -> bool {
     }
     let unit = *code as u16;
     for &key in &TABLE_KEYS {
-        let Some(row) = code_table::lookup(table, key) else {
+        let Some(row) = code_table::lookup(key) else {
             continue;
         };
         if let Some(mut position) = row.iter().position(|&v| v == unit) {
@@ -99,34 +91,14 @@ fn modify_case(code: &mut u32, upper: bool, table: CodeTable) -> bool {
 }
 
 impl MacroTable {
-    /// Creates an empty table producing output for `table`.
-    pub fn new(table: CodeTable) -> Self {
-        Self {
-            table,
-            map: BTreeMap::new(),
-        }
-    }
-
-    /// Code table used for encoded macro data.
-    pub fn code_table(&self) -> CodeTable {
-        self.table
-    }
-
-    /// Re-encodes all macros for a new code table.
-    pub fn set_code_table(&mut self, table: CodeTable) {
-        if table == self.table {
-            return;
-        }
-        self.table = table;
-        let entries: Vec<MacroEntry> = std::mem::take(&mut self.map).into_values().collect();
-        for entry in entries {
-            self.insert_entry(entry.text, entry.content);
-        }
+    /// Creates an empty table.
+    pub fn new() -> Self {
+        Self::default()
     }
 
     fn insert_entry(&mut self, text: String, content: String) {
-        let key = convert(&text, self.table);
-        let content_code = convert(&content, self.table);
+        let key = convert(&text);
+        let content_code = convert(&content);
         self.map.insert(
             key,
             MacroEntry {
@@ -154,7 +126,7 @@ impl MacroTable {
 
     /// Returns `true` if a macro with this abbreviation exists.
     pub fn contains(&self, text: &str) -> bool {
-        self.map.contains_key(&convert(text, self.table))
+        self.map.contains_key(&convert(text))
     }
 
     /// Adds a macro or replaces the content of an existing one.
@@ -162,11 +134,11 @@ impl MacroTable {
         if text.is_empty() {
             return Err(MacroError::EmptyName);
         }
-        let key = convert(text, self.table);
+        let key = convert(text);
         match self.map.get_mut(&key) {
             Some(entry) => {
                 entry.content = content.to_owned();
-                entry.content_code = convert(content, self.table);
+                entry.content_code = convert(content);
             }
             None => self.insert_entry(text.to_owned(), content.to_owned()),
         }
@@ -175,7 +147,7 @@ impl MacroTable {
 
     /// Removes a macro. Returns `true` if it existed.
     pub fn remove(&mut self, text: &str) -> bool {
-        self.map.remove(&convert(text, self.table)).is_some()
+        self.map.remove(&convert(text)).is_some()
     }
 
     /// Removes all macros.
@@ -189,7 +161,7 @@ impl MacroTable {
             return None;
         }
         for value in key.iter_mut() {
-            *value = character_code(*value, self.table);
+            *value = character_code(*value);
         }
         if let Some(entry) = self.map.get(key) {
             return Some(entry.content_code.clone());
@@ -199,15 +171,15 @@ impl MacroTable {
         }
 
         let mut all_upper = false;
-        if key.len() > 1 && modify_case(&mut key[1], false, self.table) {
+        if key.len() > 1 && modify_case(&mut key[1], false) {
             all_upper = true;
             for value in key.iter_mut().skip(2) {
-                modify_case(value, false, self.table);
+                modify_case(value, false);
             }
         }
         let first_changed = key
             .first_mut()
-            .is_some_and(|first| modify_case(first, false, self.table));
+            .is_some_and(|first| modify_case(first, false));
         if !first_changed {
             return None;
         }
@@ -224,7 +196,7 @@ impl MacroTable {
                 continue;
             }
             if *value & CHAR_CODE_MASK != 0 {
-                modify_case(value, true, self.table);
+                modify_case(value, true);
             }
         }
         Some(data)
@@ -274,11 +246,11 @@ mod tests {
 
     #[test]
     fn file_round_trip() {
-        let mut table = MacroTable::new(CodeTable::Unicode);
+        let mut table = MacroTable::new();
         table.add("vn", "Việt Nam").unwrap();
         table.add("ko", "không").unwrap();
         let text = table.to_file_string();
-        let mut loaded = MacroTable::new(CodeTable::Unicode);
+        let mut loaded = MacroTable::new();
         loaded.load_from_str(&text);
         assert_eq!(loaded.len(), 2);
         assert!(loaded.contains("vn"));
@@ -287,22 +259,22 @@ mod tests {
 
     #[test]
     fn name_starting_with_colon() {
-        let mut table = MacroTable::new(CodeTable::Unicode);
+        let mut table = MacroTable::new();
         table.load_from_str("header\r\n:):smile\r\n");
         assert!(table.contains(":)"));
     }
 
     #[test]
     fn empty_name_is_rejected() {
-        let mut table = MacroTable::new(CodeTable::Unicode);
+        let mut table = MacroTable::new();
         assert_eq!(table.add("", "x"), Err(MacroError::EmptyName));
     }
 
     #[test]
     fn vietnamese_characters_are_encoded() {
-        let code = convert("ệ", CodeTable::Unicode);
+        let code = convert("ệ");
         assert_eq!(code, vec![0x1EC7 | CHAR_CODE_MASK]);
-        let pure = convert("😀", CodeTable::Unicode);
+        let pure = convert("😀");
         assert_eq!(pure, vec![0x1F600 | PURE_CHARACTER_MASK]);
     }
 }

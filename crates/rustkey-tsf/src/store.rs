@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use rustkey_engine::{CodeTable, Config, MacroTable};
+use rustkey_engine::{Config, MacroTable};
 use serde::Deserialize;
 
 const APP_DIR: &str = "RustKey";
@@ -56,9 +56,9 @@ pub fn load_config() -> Config {
     load_file().config
 }
 
-/// Macro table encoded for `code_table`.
-pub fn load_macros(code_table: CodeTable) -> MacroTable {
-    let mut table = MacroTable::new(code_table);
+/// Macro table.
+pub fn load_macros() -> MacroTable {
+    let mut table = MacroTable::new();
     if let Some(path) = data_dir().map(|dir| dir.join(MACROS_FILE))
         && let Ok(text) = fs::read_to_string(path)
     {
