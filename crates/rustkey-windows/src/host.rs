@@ -352,6 +352,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             let original = input::replay_input(info.vkCode, info.scanCode, info.flags);
             if with_host(|host| host.settings.typing_mode == TypingMode::Ime) != Some(false)
                 && ime::active_in_foreground()
+                && !win::is_remote_window(unsafe { GetForegroundWindow() })
             {
                 // The text service of the foreground application handles this key.
                 // SAFETY: forwarding the unmodified hook arguments.
