@@ -180,8 +180,7 @@ pub fn char_to_key_code(c: char) -> Option<u32> {
 }
 
 /// Converts an engine key code (optionally with [`crate::CAPS_MASK`]) back into
-/// its character. Any other flag makes the lookup fail, mirroring OpenKey's
-/// `keyCodeToCharacter`.
+/// its character. Any other flag makes the lookup fail, as a strict lookup.
 pub fn key_code_to_char(code: u32) -> Option<char> {
     if code & !(crate::CHAR_MASK | crate::CAPS_MASK) != 0 {
         return None;

@@ -1,4 +1,4 @@
-//! The Vietnamese typing state machine (port of OpenKey's `Engine.cpp`).
+//! The Vietnamese typing state machine.
 //!
 //! The engine keeps the current word in a fixed size buffer where each element
 //! is a key code combined with flag bits ([`crate::CAPS_MASK`],

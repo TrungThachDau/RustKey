@@ -18,7 +18,7 @@ pub enum InputType {
 }
 
 impl InputType {
-    /// All input types in OpenKey's numbering order.
+    /// All input types in numbering order.
     pub const ALL: [InputType; 4] = [
         InputType::Telex,
         InputType::Vni,
@@ -37,7 +37,7 @@ impl InputType {
     }
 }
 
-/// All options of the input method. Defaults match OpenKey's defaults.
+/// All options of the input method. Sensible defaults for every option.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]

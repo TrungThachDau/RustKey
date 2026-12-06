@@ -1,5 +1,4 @@
-//! Modifier tracking and the language switch hotkey (port of the hotkey logic
-//! of OpenKey's keyboard hook).
+//! Modifier tracking and the language switch hotkey.
 
 use std::fmt;
 use std::ops::BitOr;
