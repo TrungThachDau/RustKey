@@ -163,6 +163,9 @@ impl TextService_Impl {
         down: bool,
         test: bool,
     ) -> Result<BOOL> {
+        if activity::is_remote_host() {
+            return Ok(false.into());
+        }
         let key = u16::try_from(wparam.0).map_err(|_| Error::from(E_INVALIDARG))?;
         let result = self.result_for(key, down, test)?;
         if !test {

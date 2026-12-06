@@ -62,10 +62,8 @@ const GDI_FORMATS: [u32; 8] = [2, 3, 9, 14, 128, 130, 131, 142]; // BITMAP .. DS
 const HANDLE_FORMATS: std::ops::RangeInclusive<u32> = 0x0200..=0x03FF;
 const V_KEY: u16 = 0x56;
 
-/// The previous clipboard content is restored after this much idle time.
-const RESTORE_DELAY: Duration = Duration::from_millis(600);
 /// The hook stops queueing keys when the worker made no progress for so long.
-const STALL_TIMEOUT: Duration = Duration::from_millis(1500);
+const STALL_TIMEOUT: Duration = Duration::from_millis(4000);
 const OPEN_ATTEMPTS: u32 = 20;
 const OPEN_RETRY_DELAY: Duration = Duration::from_millis(5);
 
@@ -79,6 +77,13 @@ struct Timing {
     fetched_early: Duration,
     /// Lets the application insert the text before the next keys.
     settle: Duration,
+    /// Send the paste key again when the text was not fetched in time. Never
+    /// done for remote windows: under lag the first paste is only late, and a
+    /// second one duplicates text or overlaps clipboard transfers, which can
+    /// crash the Linux application.
+    retry: bool,
+    /// The previous clipboard content is restored after this much idle time.
+    restore_delay: Duration,
 }
 
 const LOCAL_TIMING: Timing = Timing {
@@ -86,13 +91,17 @@ const LOCAL_TIMING: Timing = Timing {
     fetch_timeout: Duration::from_millis(150),
     fetched_early: Duration::from_millis(30),
     settle: Duration::from_millis(10),
+    retry: true,
+    restore_delay: Duration::from_millis(600),
 };
 
 const REMOTE_TIMING: Timing = Timing {
-    before_paste: Duration::from_millis(10),
-    fetch_timeout: Duration::from_millis(600),
+    before_paste: Duration::from_millis(15),
+    fetch_timeout: Duration::from_millis(2000),
     fetched_early: Duration::from_millis(25),
-    settle: Duration::from_millis(10),
+    settle: Duration::from_millis(25),
+    retry: false,
+    restore_delay: Duration::from_millis(2000),
 };
 
 /// How text is pasted into the foreground application.
@@ -325,7 +334,7 @@ impl Worker {
         let fetched_early = FETCHED.get();
         send_paste_key(paste.key);
         let mut fetched = fetched_early || pump_until(|| FETCHED.get(), timing.fetch_timeout);
-        if !fetched {
+        if !fetched && timing.retry {
             // The paste failed without reading our text, typically because a
             // clipboard monitor held the clipboard open: try once more.
             send_paste_key(paste.key);
@@ -335,7 +344,7 @@ impl Worker {
             pump_for(timing.fetched_early);
         }
         pump_for(timing.settle);
-        self.restore_at = Some(Instant::now() + RESTORE_DELAY);
+        self.restore_at = Some(Instant::now() + timing.restore_delay);
         true
     }
 

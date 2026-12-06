@@ -4,9 +4,10 @@
 //! The marker is a named event, `Local\RustKey.Ime.<process id>`, that exists
 //! while at least one thread of the process has the text service active.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId};
 use windows::core::PCWSTR;
 
@@ -24,8 +25,27 @@ fn event_name() -> Vec<u16> {
     format!("Local\\RustKey.Ime.{pid}\0").encode_utf16().collect()
 }
 
+/// Whether this process is the Remote Desktop client that shows WSLg and
+/// RemoteApp windows. The text service stays out of it: the keyboard hook of
+/// the tray process types there (by pasting), so both would type twice.
+pub fn is_remote_host() -> bool {
+    static REMOTE: OnceLock<bool> = OnceLock::new();
+    *REMOTE.get_or_init(|| {
+        let mut buffer = [0u16; 520];
+        // SAFETY: the buffer length is bounded by the slice.
+        let len = unsafe { GetModuleFileNameW(None, &mut buffer) } as usize;
+        let path = String::from_utf16_lossy(&buffer[..len.min(buffer.len())]);
+        path.rsplit(['\\', '/'])
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case("msrdc.exe"))
+    })
+}
+
 /// A thread activated the text service.
 pub fn enter() {
+    if is_remote_host() {
+        return;
+    }
     let Ok(mut marker) = MARKER.lock() else { return };
     marker.users += 1;
     if marker.users == 1 {
