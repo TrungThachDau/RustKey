@@ -3,8 +3,7 @@
 [Tiếng Việt](README.md) | **English**
 
 A Vietnamese input method written in Rust, with a WinUI 3 settings UI (built on
-[`windows-reactor`](https://docs.rs/windows-reactor)). The typing algorithm is
-ported from [OpenKey](https://github.com/tuyenvm/OpenKey) by Mai Vu Tuyen.
+[`windows-reactor`](https://docs.rs/windows-reactor)).
 
 ## Features
 
@@ -43,7 +42,7 @@ crates/
   rustkey-tsf/       TSF text service (IME): rustkey_tsf.dll
 ```
 
-- **`rustkey-engine`**: `Engine` is a state machine ported from OpenKey;
+- **`rustkey-engine`**: `Engine` is the typing state machine;
   `Processor` wraps the engine, handles hotkeys and macros, and
   returns a list of `OutputOp` (`Backspace`, `Char`, `Key`) that any platform
   can replay.
@@ -75,7 +74,7 @@ crates/
     keys are held back and replayed in the original order.
 
 Settings are stored in `%APPDATA%\RustKey\settings.json` and macros in
-`%APPDATA%\RustKey\macros.txt` (same format as OpenKey).
+`%APPDATA%\RustKey\macros.txt`.
 
 ## Build & run
 
@@ -150,4 +149,4 @@ needs `rustkey_tsf.dll`, see above):
 
 ## License
 
-GPL-3.0-only, the same license as OpenKey. The icon is taken from OpenKey.
+GPL-3.0-only.

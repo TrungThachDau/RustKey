@@ -1,6 +1,6 @@
 [package]
 name = "rustkey-engine"
-description = "Platform independent Vietnamese input method engine (Telex, VNI) ported from OpenKey"
+description = "Platform independent Vietnamese input method engine (Telex, VNI)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

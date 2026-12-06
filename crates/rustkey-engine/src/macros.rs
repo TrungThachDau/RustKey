@@ -1,4 +1,4 @@
-//! Text expansion macros ("gõ tắt"), port of OpenKey's `Macro.cpp`.
+//! Text expansion macros ("gõ tắt").
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -8,7 +8,7 @@ use crate::engine::character_code;
 use crate::keys::{char_to_key_code, key_code_to_char};
 use crate::{CAPS_MASK, CHAR_CODE_MASK, PURE_CHARACTER_MASK};
 
-/// First line of OpenKey/UniKey compatible macro files.
+/// First line of UniKey compatible macro files.
 pub const MACRO_FILE_HEADER: &str =
     ";Compatible OpenKey Macro Data file for UniKey*** version=1 ***";
 
@@ -155,7 +155,7 @@ impl MacroTable {
         self.map.clear();
     }
 
-    /// Looks up the typed keys. `key` is converted in place (as OpenKey does).
+    /// Looks up the typed keys. `key` is converted in place.
     pub(crate) fn find(&self, key: &mut [u32], auto_caps: bool) -> Option<Vec<u32>> {
         if self.map.is_empty() {
             return None;
@@ -202,7 +202,7 @@ impl MacroTable {
         Some(data)
     }
 
-    /// Parses an OpenKey/UniKey macro file (`name:content` per line after a
+    /// Parses a UniKey macro file (`name:content` per line after a
     /// header line). Existing macros with the same name are kept.
     pub fn load_from_str(&mut self, data: &str) {
         for line in data.lines().skip(1) {
@@ -227,7 +227,7 @@ impl MacroTable {
         }
     }
 
-    /// Serializes the macros in OpenKey/UniKey file format.
+    /// Serializes the macros in UniKey file format.
     pub fn to_file_string(&self) -> String {
         let mut out = String::with_capacity(64 + self.map.len() * 32);
         out.push_str(MACRO_FILE_HEADER);

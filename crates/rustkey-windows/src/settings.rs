@@ -2,7 +2,7 @@
 //!
 //! Everything lives in `%APPDATA%\RustKey`:
 //! * `settings.json` - [`Settings`] (engine options and per-application memory),
-//! * `macros.txt` - the macro table in OpenKey's text format.
+//! * `macros.txt` - the macro table in UniKey's text format.
 
 use std::collections::BTreeMap;
 use std::fs;

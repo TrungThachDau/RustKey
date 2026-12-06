@@ -2,8 +2,7 @@
 //!
 //! A platform independent Vietnamese input method engine supporting Telex,
 //! VNI and Simple Telex, with spell checking, macros and several output
-//! encodings. The typing algorithm is a Rust port of the
-//! [OpenKey](https://github.com/tuyenvm/OpenKey) engine.
+//! encodings.
 //!
 //! The crate has two layers:
 //!

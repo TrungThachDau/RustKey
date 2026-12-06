@@ -1,6 +1,6 @@
 //! Host independent glue between key events and the [`Engine`].
 //!
-//! The [`Processor`] reproduces the logic of OpenKey's keyboard hook: it
+//! The [`Processor`] handles keyboard input: it
 //! tracks modifiers and hotkeys, feeds the engine, and converts the engine's
 //! [`HookState`](crate::HookState) into a flat list of [`OutputOp`]s that a
 //! platform layer simply has to replay.

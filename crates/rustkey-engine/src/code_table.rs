@@ -3,7 +3,7 @@
 use crate::keys::*;
 use crate::{TONE_MASK, TONEW_MASK};
 
-/// Lookup keys in OpenKey's `std::map` iteration order.
+/// Lookup keys in a fixed iteration order.
 pub(crate) const TABLE_KEYS: [u32; 13] = [
     KEY_A as u32,
     KEY_D as u32,

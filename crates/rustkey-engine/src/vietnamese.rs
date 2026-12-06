@@ -1,5 +1,4 @@
-//! Static Vietnamese spelling and encoding tables, transcribed from OpenKey's
-//! `Vietnamese.cpp`.
+//! Static Vietnamese spelling and encoding tables.
 
 use crate::keys::*;
 use crate::{CONSONANT_ALLOW_MASK, END_CONSONANT_MASK, TONE_MASK, TONEW_MASK};
@@ -235,7 +234,7 @@ pub(crate) static CONSONANT_D: &[&[u16]] = &[
     &[KEY_D],
 ];
 
-/// Keys of [`vowel_for_mark`] in OpenKey's `std::map` iteration order.
+/// Keys of [`vowel_for_mark`] in a fixed iteration order.
 pub(crate) const VOWEL_FOR_MARK_KEYS: [u16; 6] = [KEY_A, KEY_E, KEY_I, KEY_O, KEY_U, KEY_Y];
 
 /// Patterns that may receive a tone mark (`_vowelForMark`).
