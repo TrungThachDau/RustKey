@@ -55,6 +55,23 @@ pub fn active_in_foreground() -> bool {
     true
 }
 
+/// Whether the foreground window uses a keyboard layout/IME of a language
+/// other than English (e.g. Japanese, Chinese, Korean). The hook must not
+/// interfere with those input methods.
+pub fn foreign_layout_in_foreground() -> bool {
+    const LANG_ENGLISH: u16 = 0x09;
+    // SAFETY: a null window yields thread id 0, which selects the calling thread.
+    let (thread, hkl) = unsafe {
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), null_mut());
+        (thread, windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout(thread))
+    };
+    if thread == 0 {
+        return false;
+    }
+    let language = (hkl as usize & 0xFFFF) as u16;
+    language & 0x3FF != LANG_ENGLISH
+}
+
 /// Whether the text service is registered with Windows.
 pub fn installed() -> bool {
     let key = wide(CLSID_KEY);

@@ -40,8 +40,8 @@ export default function Home() {
       <main>
         <section className="hero section-shell">
           <div className="hero-copy">
-            <a className="release-pill" href={`${repository}/releases/tag/0.3.2`} target="_blank" rel="noreferrer">
-              <span className="live-dot" /> RUSTKEY v0.3.2 <span className="pill-divider" /> Nhỏ gọn. Sẵn sàng. <ArrowUpRight size={13} />
+            <a className="release-pill" href={`${repository}/releases/tag/0.4.1`} target="_blank" rel="noreferrer">
+              <span className="live-dot" /> RUSTKEY v0.4.1 <span className="pill-divider" /> Nhỏ gọn. Sẵn sàng. <ArrowUpRight size={13} />
             </a>
             <h1>Gõ tiếng Việt.<br />Mượt từng<br /><span className="highlight">chạm phím<svg viewBox="0 0 450 20" preserveAspectRatio="none" aria-hidden="true"><path d="M4 13 Q200 -4 446 9" /></svg></span><span className="purple-dot">.</span></h1>
             <p className="hero-description">Ý tưởng cứ tuôn. Câu chữ cứ mượt.<br />Bộ gõ tiếng Việt viết bằng Rust — nhẹ nhàng,<br className="desktop-break" /> dễ dùng và dành riêng cho Windows.</p>

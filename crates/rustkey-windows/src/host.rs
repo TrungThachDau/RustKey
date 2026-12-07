@@ -358,6 +358,10 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 // SAFETY: forwarding the unmodified hook arguments.
                 return unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) };
             }
+            if ime::foreign_layout_in_foreground() {
+                // SAFETY: forwarding the unmodified hook arguments.
+                return unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) };
+            }
             if with_host(|host| host.handle_key(event, original)) == Some(true) {
                 return 1;
             }
