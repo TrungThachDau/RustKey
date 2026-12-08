@@ -132,7 +132,7 @@ impl Host {
             use_macro: config.use_macro,
             smart_switch: config.smart_switch,
             ime_installed: ime::installed(),
-            typing_ime: self.settings.typing_mode == TypingMode::Ime,
+            typing_ime: self.settings.typing_mode == TypingMode::Ime && ime::installed(),
         }
     }
 

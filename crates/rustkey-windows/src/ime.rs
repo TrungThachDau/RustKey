@@ -16,8 +16,8 @@ use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, Re
 use windows_sys::Win32::System::Threading::OpenEventW;
 use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, IDYES, MB_ICONERROR, MB_ICONINFORMATION,
-    MB_ICONQUESTION, MB_OK, MB_YESNO, MessageBoxW, SW_HIDE,
+    GetForegroundWindow, GetWindowThreadProcessId, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MessageBoxW,
+    SW_HIDE,
 };
 
 use crate::win::{log, wide};
@@ -90,8 +90,8 @@ pub fn installed() -> bool {
     status == ERROR_SUCCESS
 }
 
-/// Handles `--install-ime` / `--uninstall-ime`: elevates if needed, then
-/// reports the result in a message box (the process has no console).
+/// Handles `--install-ime` / `--uninstall-ime`: elevates if needed. A message
+/// box (the process has no console) is shown only on failure.
 pub fn run_command(install: bool) {
     // SAFETY: IsUserAnAdmin has no preconditions.
     if unsafe { IsUserAnAdmin() } == 0 {
@@ -102,16 +102,15 @@ pub fn run_command(install: bool) {
         return;
     }
     let result = if install { install_service() } else { uninstall_service() };
-    match result {
-        Ok(text) => message(&text, false),
-        Err(error) => message(&format!("Lỗi: {error:#}"), true),
+    if let Err(error) = result {
+        message(&format!("Lỗi: {error:#}"), true);
     }
 }
 
-/// Asks the user to confirm, then starts the elevated install/uninstall.
+/// Starts the elevated install/uninstall without asking.
 /// Runs on its own thread so the dialogs never stall the keyboard hook.
 pub fn request(install: bool) {
-    std::thread::spawn(move || confirm_and_run(install));
+    std::thread::spawn(move || run_command(install));
 }
 
 /// Registers the text service without asking, unless it already is.
@@ -121,34 +120,17 @@ pub fn ensure_installed() {
     }
 }
 
-fn confirm_and_run(install: bool) {
-    let question = if install {
-        "Cài đặt bộ gõ RustKey vào Windows (IME)?\n\nCần quyền quản trị. Ở các ứng dụng hỗ trợ IME, \
-         RustKey sẽ gõ qua IME; các ứng dụng khác vẫn dùng cách gõ hiện tại."
-    } else {
-        "Gỡ bộ gõ RustKey (IME) khỏi Windows?\n\nCần quyền quản trị."
-    };
-    if confirm(question) {
-        run_command(install);
-    }
-}
-
-fn install_service() -> Result<String> {
+fn install_service() -> Result<()> {
     let source = dll_beside_launcher()?;
     let target = install_dir()?.join(DLL_NAME);
     if let Some(dir) = target.parent() {
         fs::create_dir_all(dir).with_context(|| format!("không tạo được {}", dir.display()))?;
     }
     replace_file(&source, &target)?;
-    call_export(&target, c"DllRegisterServer")?;
-    Ok(format!(
-        "Đã cài đặt bộ gõ RustKey.\n\nChọn \"RustKey\" trong thanh ngôn ngữ (Win + Space) để dùng. \
-         Có thể cần mở lại ứng dụng đang chạy.\n\n{}",
-        target.display()
-    ))
+    call_export(&target, c"DllRegisterServer")
 }
 
-fn uninstall_service() -> Result<String> {
+fn uninstall_service() -> Result<()> {
     let target = install_dir()?.join(DLL_NAME);
     let library = if target.is_file() { target.clone() } else { dll_beside_launcher()? };
     call_export(&library, c"DllUnregisterServer")?;
@@ -156,7 +138,7 @@ fn uninstall_service() -> Result<String> {
     if let Some(dir) = target.parent() {
         let _ = fs::remove_dir(dir);
     }
-    Ok("Đã gỡ bộ gõ RustKey.\n\nCác ứng dụng đang chạy sẽ ngừng dùng nó sau khi mở lại.".to_owned())
+    Ok(())
 }
 
 fn dll_beside_launcher() -> Result<PathBuf> {
@@ -186,19 +168,40 @@ fn replace_file(source: &Path, target: &Path) -> Result<()> {
     if fs::copy(source, target).is_ok() {
         return Ok(());
     }
-    let old = target.with_extension("dll.old");
-    let _ = fs::remove_file(&old);
+    // A previous `.old` copy may itself still be loaded, so pick a fresh name.
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    let old = target.with_extension(format!("dll.{stamp}.old"));
     fs::rename(target, &old).with_context(|| format!("không ghi đè được {}", target.display()))?;
     fs::copy(source, target).with_context(|| format!("không sao chép được {}", target.display()))?;
+    remove_stale(target);
     Ok(())
+}
+
+/// Best-effort removal of `.old` copies left by earlier replacements.
+fn remove_stale(target: &Path) {
+    let (Some(dir), Some(stem)) = (target.parent(), target.file_stem().and_then(|s| s.to_str())) else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(stem) && name.ends_with(".old") {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 fn remove_file(path: &Path) {
     if fs::remove_file(path).is_err() {
-        let old = path.with_extension("dll.old");
-        let _ = fs::remove_file(&old);
-        let _ = fs::rename(path, old);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        let _ = fs::rename(path, path.with_extension(format!("dll.{stamp}.old")));
     }
+    remove_stale(path);
 }
 
 /// Loads `library` and calls its argument-less COM registration export.
@@ -249,16 +252,8 @@ fn relaunch_elevated(arg: &str) -> Result<()> {
 
 fn message(text: &str, error: bool) {
     let flags = MB_OK | if error { MB_ICONERROR } else { MB_ICONINFORMATION };
-    show(text, flags);
-}
-
-fn confirm(text: &str) -> bool {
-    show(text, MB_YESNO | MB_ICONQUESTION) == IDYES
-}
-
-fn show(text: &str, flags: u32) -> i32 {
     let text = wide(text);
     let title = wide(TITLE);
     // SAFETY: valid null terminated strings; no owner window.
-    unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), flags) }
+    unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), flags) };
 }

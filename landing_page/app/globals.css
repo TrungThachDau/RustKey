@@ -17,7 +17,7 @@ svg{flex-shrink:0}
 .section-shell{max-width:1200px;width:calc(100% - 112px);margin-inline:auto}
 .site-header{height:100px;max-width:1320px;width:calc(100% - 112px);margin:auto;display:flex;align-items:center;justify-content:space-between;gap:30px}
 .brand{display:inline-flex;align-items:center;gap:9px;font-weight:800;font-size:29px;letter-spacing:-1.5px}
-.brand-mark{width:37px;height:37px;border-radius:11px;background:var(--purple);color:white;display:grid;place-items:center;transform:rotate(-5deg)}
+.brand-mark{width:37px;height:37px;border-radius:11px;background:var(--purple);color:white;display:grid;place-items:center}
 .brand-dot{color:var(--purple);margin-left:-8px}
 .desktop-nav{display:flex;gap:33px;align-items:center;margin-left:40px}
 .desktop-nav a{font-size:12px;font-weight:500;display:flex;align-items:center;gap:5px;color:#595b61;transition:color .2s}

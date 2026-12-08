@@ -40,16 +40,15 @@ export default function Home() {
       <main>
         <section className="hero section-shell">
           <div className="hero-copy">
-            <a className="release-pill" href={`${repository}/releases/tag/0.4.1`} target="_blank" rel="noreferrer">
-              <span className="live-dot" /> RUSTKEY v0.4.1 <span className="pill-divider" /> Nhỏ gọn. Sẵn sàng. <ArrowUpRight size={13} />
+            <a className="release-pill" href={`${repository}/            releases/tag/0.4.2`} target="_blank" rel="noreferrer">
+                          <span className="live-dot" /> RUSTKEY v0.4.2 <span className="pill-divider" /> Nhỏ gọn. Sẵn sàng. <ArrowUpRight size={13} />
             </a>
             <h1>Gõ tiếng Việt.<br />Mượt từng<br /><span className="highlight">chạm phím<svg viewBox="0 0 450 20" preserveAspectRatio="none" aria-hidden="true"><path d="M4 13 Q200 -4 446 9" /></svg></span><span className="purple-dot">.</span></h1>
             <p className="hero-description">Ý tưởng cứ tuôn. Câu chữ cứ mượt.<br />Bộ gõ tiếng Việt viết bằng Rust — nhẹ nhàng,<br className="desktop-break" /> dễ dùng và dành riêng cho Windows.</p>
             <div className="hero-buttons">
-              <DownloadButton />
-              <a className="button button-outline" href="#experience"><span className="play-triangle" /> Thử trải nghiệm</a>
+              <DownloadButton />
             </div>
-            <div className="download-note"><Monitor size={13} /> Windows 10 / 11 <span>·</span> Hoàn toàn miễn phí</div>
+            <div className="download-note"><Monitor size={13} /> Windows 10 / 11 <span>·</span> Hoàn toàn miễn phí <span>·</span> Không tài khoản. Không đăng ký. <span>·</span> Không ghi log (keylogger)</div>
             <div className="hero-proof">
               <div className="proof-icons"><span><Heart size={18} /></span><span><Keyboard size={18} /></span><span><Command size={18} /></span></div>
               <div><strong>Cho người yêu tiếng Việt.</strong><span>Được xây dựng bởi cộng đồng, vì cộng đồng.</span></div>
@@ -114,7 +113,7 @@ export default function Home() {
           <details><summary>Làm sao chuyển giữa tiếng Việt và tiếng Anh? <ChevronDown size={18} /></summary><p>Nhấn Ctrl + Shift để chuyển nhanh. Bạn cũng có thể chọn Việt/Anh trong cài đặt hoặc đổi sang phím tắt khác phù hợp với mình.</p></details>
         </div></section>
 
-        <section id="download" className="cta section-shell"><span className="eyebrow"><span /> BẮT ĐẦU NGAY</span><h2>Viết điều bạn muốn.<br />Gõ theo cách của bạn.</h2><p>Tải RustKey miễn phí và bắt đầu gõ tiếng Việt.</p><DownloadButton /><div className="cta-note">Không tài khoản. Không đăng ký. Không trả phí.</div></section>
+        <section id="download" className="cta section-shell"><span className="eyebrow"><span /> BẮT ĐẦU NGAY</span><h2>Viết điều bạn muốn.<br />Gõ theo cách của bạn.</h2><p>Tải RustKey miễn phí và bắt đầu gõ tiếng Việt.</p><DownloadButton /><div className="cta-note">Không tài khoản. Không đăng ký. Không trả phí. Không ghi log (keylogger).</div></section>
       </main>
       <footer className="site-footer section-shell"><div><a className="brand" href="#"><span className="brand-mark"><Command size={21} strokeWidth={2.6} /></span>rustkey<span className="brand-dot">.</span></a><p>Một bộ gõ nhỏ. Một tình yêu tiếng Việt lớn.</p></div><div className="footer-links"><a href={repository} target="_blank" rel="noreferrer">Dự án RustKey <ArrowUpRight size={13} /></a><a href={`${repository}/issues`} target="_blank" rel="noreferrer">Góp ý & báo lỗi</a><a href={`${repository}#giấy-phép`} target="_blank" rel="noreferrer">Giấy phép</a></div><span className="footer-credit">Làm bằng cả tình yêu tiếng Việt <span>♥</span></span></footer>
     </>

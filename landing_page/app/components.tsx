@@ -3,8 +3,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowRight, Check, Command, ExternalLink, Keyboard, Menu, Monitor, Play, RotateCcw, Settings2, ShieldCheck, X, Zap } from "lucide-react";
 
-const releaseUrl = "https://github.com/TrungThachDau/RustKey/releases/tag/0.4.1";
-const downloadUrl = "https://github.com/TrungThachDau/RustKey/releases/download/0.4.1/rustkey.exe";
+const releaseUrl = "https://github.com/TrungThachDau/RustKey/releases/tag/0.4.2";
+const downloadUrl = "https://github.com/TrungThachDau/RustKey/releases/download/0.4.2/rustkey.exe";
 
 export function DownloadButton({ compact = false }: { compact?: boolean }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
