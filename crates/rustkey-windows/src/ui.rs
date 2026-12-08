@@ -333,10 +333,10 @@ impl Component for SettingsWindow {
             }
             Message::TypingIme(ime) => {
                 let mode = if ime { TypingMode::Ime } else { TypingMode::Hook };
+                if ime && !crate::ime::installed() {
+                    crate::ime::ensure_installed();
+                }
                 if mode != self.settings.typing_mode {
-                    if ime {
-                        crate::ime::ensure_installed();
-                    }
                     self.change_settings(|settings| settings.typing_mode = mode);
                 }
             }
@@ -1017,7 +1017,7 @@ impl SettingsWindow {
 
     fn advanced_page(&self, context: &ViewContext<Self>) -> View {
         let spelling = self.settings.config.check_spelling;
-        let ime = self.settings.typing_mode == TypingMode::Ime;
+        let ime = self.settings.typing_mode == TypingMode::Ime && crate::ime::installed();
         let p = self.palette();
         let autostart = self.switch(
             context,

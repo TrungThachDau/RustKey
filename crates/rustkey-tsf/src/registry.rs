@@ -19,10 +19,12 @@ use windows::core::{Error, GUID, HRESULT, PCWSTR, Result};
 pub const CLSID_RUSTKEY: GUID = GUID::from_u128(0x7e2c1f3a_5b0d_4e8a_9c61_3d5a8f2b7e10);
 /// Profile (keyboard entry) of the text service.
 const PROFILE_RUSTKEY: GUID = GUID::from_u128(0xa1d4b6c2_93e7_4f05_8b2a_6c0e9d31f7a4);
-/// English (United States) and Vietnamese: the keyboard is offered for either
-/// language so it can be added without installing the Vietnamese language.
-const LANGUAGES: [u16; 2] = [0x0409, 0x042A];
-const DESCRIPTION: &str = "RustKey - Tiếng Việt";
+/// The keyboard is registered only under English (US) so it works without the
+/// Vietnamese language installed.
+const LANGUAGES: [u16; 1] = [0x0409];
+/// Languages registered by older versions (English US too); cleaned up on (un)register.
+const STALE_LANGUAGES: [u16; 2] = [0x0409, 0x042A];
+const DESCRIPTION: &str = "RustKey";
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -113,6 +115,9 @@ pub fn register(dll_path: &str) -> Result<()> {
     unsafe {
         let profiles: ITfInputProcessorProfileMgr =
             CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
+        for language in STALE_LANGUAGES {
+            let _ = profiles.UnregisterProfile(&CLSID_RUSTKEY, language, &PROFILE_RUSTKEY, 0);
+        }
         for language in LANGUAGES {
             profiles.RegisterProfile(
                 &CLSID_RUSTKEY,
@@ -141,7 +146,7 @@ pub fn unregister() -> Result<()> {
         if let Ok(profiles) =
             CoCreateInstance::<_, ITfInputProcessorProfileMgr>(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)
         {
-            for language in LANGUAGES {
+            for language in STALE_LANGUAGES {
                 let _ = profiles.UnregisterProfile(&CLSID_RUSTKEY, language, &PROFILE_RUSTKEY, 0);
             }
         }
