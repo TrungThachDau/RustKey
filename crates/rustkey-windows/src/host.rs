@@ -102,6 +102,9 @@ struct Host {
     foreground_remote: bool,
     /// Process id of `foreground`.
     foreground_process: u32,
+    /// Foreground window last checked against the exclusions.
+    exclusion_window: HWND,
+    foreground_excluded: bool,
 }
 
 impl Host {
@@ -184,6 +187,8 @@ impl Host {
     fn reload(&mut self) {
         let was_vietnamese = self.config().vietnamese;
         self.settings = Settings::load();
+        self.exclusion_window = null_mut();
+        self.foreground_excluded = false;
         let config = self.settings.config.clone();
         self.processor.set_macros(load_macros());
         self.processor.set_config(config);
@@ -198,6 +203,10 @@ impl Host {
     fn on_foreground(&mut self, hwnd: HWND) {
         self.processor.reset();
         self.foreground = null_mut();
+        if self.is_excluded(hwnd) {
+            self.current_app = None;
+            return;
+        }
         if hwnd.is_null() || SHELL_CLASSES.contains(&win::window_class(hwnd).as_str()) {
             return;
         }
@@ -230,6 +239,19 @@ impl Host {
         }
     }
 
+    fn is_excluded(&mut self, hwnd: HWND) -> bool {
+        if hwnd != self.exclusion_window {
+            self.exclusion_window = hwnd;
+            self.foreground_excluded = !self.settings.excluded_apps.is_empty()
+                && win::window_app_path(hwnd)
+                    .is_some_and(|path| self.settings.excludes_app(&path));
+            if self.foreground_excluded {
+                self.processor.reset_all();
+            }
+        }
+        self.foreground_excluded
+    }
+
     /// How text typed into the foreground window is pasted, or `None` when it
     /// is typed with Unicode key events.
     fn paste_target(&mut self) -> Option<Paste> {
@@ -259,6 +281,13 @@ impl Host {
     /// Runs a key event through the processor and delivers the output.
     /// Returns `true` if the original key must be swallowed.
     fn handle_key(&mut self, event: KeyInput, original: INPUT) -> bool {
+        // The key hook may run before the foreground event is delivered.
+        // SAFETY: GetForegroundWindow has no memory safety requirements.
+        if !self.settings.excluded_apps.is_empty()
+            && self.is_excluded(unsafe { GetForegroundWindow() })
+        {
+            return false;
+        }
         let output = self.processor.handle_key(event);
         if output.beep {
             // SAFETY: MessageBeep has no memory safety requirements.
@@ -598,6 +627,8 @@ pub fn run(show_settings: bool) -> Result<()> {
         foreground: null_mut(),
         foreground_remote: false,
         foreground_process: 0,
+        exclusion_window: null_mut(),
+        foreground_excluded: false,
     };
     host.refresh_tray();
     host.save();

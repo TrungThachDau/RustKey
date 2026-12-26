@@ -13,6 +13,7 @@ use std::time::Duration;
 use rustkey_engine::{Config, InputType, MacroTable, keys};
 use windows_reactor::*;
 
+use crate::apps::{self, App as ExecutableApp};
 use crate::settings::{self, ClipboardMode, PasteKey, Settings, TypingMode};
 use crate::win::{self, WM_RUSTKEY_RELOAD};
 
@@ -182,6 +183,13 @@ pub enum Message {
     SaveMacro,
     SelectSavedMacro(String),
     RemoveMacro,
+    ScanApps,
+    AppsLoaded(Result<Vec<ExecutableApp>, String>),
+    SelectApp(Option<usize>),
+    AddSelectedApp,
+    BrowseExe,
+    ExePicked(Result<Option<ExecutableApp>, String>),
+    RemoveExcludedApp(String),
     DismissError,
     /// The pointer entered (`true`) or left a self-drawn button.
     Hover(Target, bool),
@@ -205,6 +213,10 @@ pub struct SettingsWindow {
     macro_content: String,
     selected_macro: Option<usize>,
     pending_macro_selection: Option<String>,
+    available_apps: Option<Vec<ExecutableApp>>,
+    scanning_apps: bool,
+    selected_app: Option<usize>,
+    picking_exe: bool,
     error: Option<String>,
 }
 
@@ -220,10 +232,13 @@ impl SettingsWindow {
     fn change_settings(&mut self, change: impl FnOnce(&mut Settings)) {
         let mut latest = Settings::load();
         change(&mut latest);
-        self.settings = latest;
-        let result = self.settings.save();
-        self.report(result.map_err(|e| format!("{e:#}")));
-        win::post_to_tray(WM_RUSTKEY_RELOAD);
+        match latest.save() {
+            Ok(()) => {
+                self.settings = latest;
+                win::post_to_tray(WM_RUSTKEY_RELOAD);
+            }
+            Err(error) => self.error = Some(format!("{error:#}")),
+        }
     }
 
     fn change_config(&mut self, change: impl FnOnce(&mut Config)) {
@@ -234,6 +249,30 @@ impl SettingsWindow {
         let result = settings::save_macros(&self.macros);
         self.report(result.map_err(|e| format!("{e:#}")));
         win::post_to_tray(WM_RUSTKEY_RELOAD);
+    }
+
+    fn scan_apps(&mut self, context: &ComponentContext<Self>) {
+        self.scanning_apps = true;
+        self.selected_app = None;
+        context.spawn_background(|_| {
+            Message::AppsLoaded(apps::discover().map_err(|e| format!("{e:#}")))
+        });
+    }
+
+    fn selected_app(&self) -> Option<&ExecutableApp> {
+        self.available_apps.as_ref()?.get(self.selected_app?)
+    }
+
+    fn exclude_app(&mut self, app: ExecutableApp) {
+        if self.settings.excludes_app(&app.path) {
+            return;
+        }
+        self.change_settings(|settings| {
+            settings
+                .excluded_apps
+                .entry(app.path.to_lowercase())
+                .or_insert(app.name);
+        });
     }
 
     /// Sends [`Message::SettingsChanged`] once `settings.json` is modified, so
@@ -268,13 +307,22 @@ impl Component for SettingsWindow {
             macro_content: String::new(),
             selected_macro: None,
             pending_macro_selection: None,
+            available_apps: None,
+            scanning_apps: false,
+            selected_app: None,
+            picking_exe: false,
             error: None,
         }
     }
 
     fn update(&mut self, message: Message, context: &ComponentContext<Self>) {
         match message {
-            Message::Page(page) => self.page = page,
+            Message::Page(page) => {
+                self.page = page;
+                if page == Page::Advanced && self.available_apps.is_none() && !self.scanning_apps {
+                    self.scan_apps(context);
+                }
+            }
             Message::Hover(key, true) => self.hovered = Some(key),
             Message::Hover(key, false) => {
                 if self.hovered == Some(key) {
@@ -383,6 +431,42 @@ impl Component for SettingsWindow {
                     self.save_macros();
                 }
             }
+            Message::ScanApps if !self.scanning_apps => self.scan_apps(context),
+            Message::ScanApps => {}
+            Message::AppsLoaded(result) => {
+                self.scanning_apps = false;
+                match result {
+                    Ok(apps) => self.available_apps = Some(apps),
+                    Err(error) => self.error = Some(error),
+                }
+            }
+            Message::SelectApp(index) => self.selected_app = index,
+            Message::AddSelectedApp => {
+                if let Some(app) = self.selected_app().cloned() {
+                    self.exclude_app(app);
+                }
+            }
+            Message::BrowseExe if !self.picking_exe => {
+                self.picking_exe = true;
+                // SAFETY: the active window on the UI thread owns the dialog.
+                let owner = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() };
+                let owner = owner as isize;
+                context.spawn_background(move |_| {
+                    Message::ExePicked(apps::pick_executable(owner).map_err(|e| format!("{e:#}")))
+                });
+            }
+            Message::BrowseExe => {}
+            Message::ExePicked(result) => {
+                self.picking_exe = false;
+                match result {
+                    Ok(Some(app)) => self.exclude_app(app),
+                    Ok(None) => {}
+                    Err(error) => self.error = Some(error),
+                }
+            }
+            Message::RemoveExcludedApp(path) => self.change_settings(|settings| {
+                settings.excluded_apps.remove(&path);
+            }),
             Message::DismissError => self.error = None,
         }
     }
@@ -852,7 +936,7 @@ impl SettingsWindow {
         self.row(
             Some(glyph::SWITCH),
             "Phím chuyển Việt / Anh",
-            "Bấm tổ hợp này ở bất kỳ đâu để đổi ngôn ngữ.",
+            "Bấm tổ hợp này để đổi ngôn ngữ, trừ trong ứng dụng đã loại trừ.",
             true,
             combo,
         )
@@ -1048,7 +1132,7 @@ impl SettingsWindow {
             .margin(Thickness::new(0.0, 24.0, 0.0, 0.0))
             .horizontal_alignment(HorizontalAlignment::Left)
             .content(label("Khôi phục mặc định", 13.0, FontWeight::NORMAL, p.muted))
-            .tooltip("Đưa mọi tuỳ chọn về mặc định (không xoá danh sách gõ tắt).");
+            .tooltip("Khôi phục tuỳ chọn mà không xoá danh sách gõ tắt hay ứng dụng loại trừ.");
 
         StackPanel::new().children((
             self.section("CHÍNH TẢ"),
@@ -1127,10 +1211,70 @@ impl SettingsWindow {
                     true,
                 ),
             )),
+            self.section("LOẠI TRỪ ỨNG DỤNG"),
+            self.excluded_apps(context),
             self.section("ỨNG DỤNG LINUX (WSL)"),
             self.clipboard_options(context),
             reset,
         ))
+    }
+
+    fn excluded_apps(&self, context: &ViewContext<Self>) -> View {
+        let apps = self.available_apps.as_deref().unwrap_or_default();
+        let excluded = &self.settings.excluded_apps;
+        let placeholder = if self.scanning_apps {
+            "Đang tìm ứng dụng…"
+        } else if apps.is_empty() {
+            "Không tìm thấy ứng dụng"
+        } else {
+            "Chọn ứng dụng"
+        };
+        let choices = ComboBox::new()
+            .items_source(apps.iter().map(|app| app.name.as_str()))
+            .placeholder_text(placeholder)
+            .selected_index(self.selected_app)
+            .on_selection_changed(context.callback(Message::SelectApp))
+            .is_enabled(!self.scanning_apps && !apps.is_empty())
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .automation_name("Danh sách ứng dụng");
+        let add = Button::new()
+            .is_enabled(
+                !self.scanning_apps
+                    && self
+                        .selected_app()
+                        .is_some_and(|app| !self.settings.excludes_app(&app.path)),
+            )
+            .on_click(context.message(Message::AddSelectedApp))
+            .content("Thêm");
+        let actions = StackPanel::new()
+            .orientation(Orientation::Horizontal)
+            .spacing(8.0)
+            .children((
+                add,
+                Button::new()
+                    .is_enabled(!self.picking_exe)
+                    .on_click(context.message(Message::BrowseExe))
+                    .content("Chọn tệp .exe…"),
+                Button::new()
+                    .is_enabled(!self.scanning_apps)
+                    .on_click(context.message(Message::ScanApps))
+                    .content("Làm mới danh sách"),
+            ));
+        let list = View::keyed_fragment(excluded.iter().map(|(path, name)| {
+            let remove = Button::new()
+                .automation_name(format!("Bỏ loại trừ {name}"))
+                .on_click(context.message(Message::RemoveExcludedApp(path.clone())))
+                .content("Bỏ loại trừ");
+            (path.clone(), self.row(None, name, path, true, remove))
+        }));
+        StackPanel::new()
+            .spacing(8.0)
+            .children((
+                wrapping("RustKey không xử lý phím trong các ứng dụng được loại trừ."),
+                choices,
+                actions,
+                list,
+            ))
     }
 
     /// Clipboard typing mode and the paste shortcut.

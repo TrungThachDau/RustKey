@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use anyhow::{Result, bail};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, GetLastError, HANDLE,
-    HWND, RECT,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER,
+    ERROR_SUCCESS, GetLastError, HANDLE, HWND, LPARAM, RECT,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
@@ -23,7 +23,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetWindowLongPtrW,
+    EnumChildWindows, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetWindowLongPtrW,
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SW_RESTORE,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, WM_APP, WS_MAXIMIZEBOX,
@@ -205,28 +205,63 @@ impl Drop for InstanceGuard {
 
 /// Lower case executable file name of the process owning `hwnd`.
 pub fn window_process_name(hwnd: HWND) -> Option<String> {
+    file_name_lower(Path::new(&process_path(window_pid(hwnd))?))
+}
+
+fn window_pid(hwnd: HWND) -> u32 {
     let mut pid = 0u32;
     // SAFETY: `pid` is a valid out pointer.
     unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    pid
+}
+
+/// Full path of the executable behind a window, including hosted Store apps.
+pub fn window_app_path(hwnd: HWND) -> Option<String> {
+    let mut pid = window_pid(hwnd);
+    if pid != 0 && window_class(hwnd) == "ApplicationFrameWindow" {
+        // SAFETY: the callback is synchronous and `pid` is live for the call.
+        unsafe { EnumChildWindows(hwnd, Some(app_child_pid), (&mut pid as *mut u32) as LPARAM) };
+    }
+    process_path(pid)
+}
+
+unsafe extern "system" fn app_child_pid(hwnd: HWND, state: LPARAM) -> i32 {
+    let child = window_pid(hwnd);
+    // SAFETY: `state` points to the frame's pid for the duration of enumeration.
+    let pid = unsafe { &mut *(state as *mut u32) };
+    if child != 0 && child != *pid && window_class(hwnd) == "Windows.UI.Core.CoreWindow" {
+        *pid = child;
+        return 0;
+    }
+    1
+}
+
+fn process_path(pid: u32) -> Option<String> {
     if pid == 0 {
         return None;
     }
     // SAFETY: the process handle is checked and closed; the buffer length is passed.
-    let path = unsafe {
+    unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process.is_null() {
             return None;
         }
-        let mut buffer = [0u16; 1024];
-        let mut len = buffer.len() as u32;
-        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut len);
+        let query = |buffer: &mut [u16]| {
+            let mut len = buffer.len() as u32;
+            let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut len);
+            if ok == 0 {
+                Err(GetLastError())
+            } else {
+                Ok(String::from_utf16(&buffer[..len as usize]).ok())
+            }
+        };
+        let path = match query(&mut [0; 1024]) {
+            Err(ERROR_INSUFFICIENT_BUFFER) => query(&mut vec![0; 32_768]),
+            result => result,
+        };
         CloseHandle(process);
-        if ok == 0 {
-            return None;
-        }
-        String::from_utf16_lossy(&buffer[..len as usize])
-    };
-    file_name_lower(Path::new(&path))
+        path.ok().flatten()
+    }
 }
 
 /// Lower case file name of `path`.

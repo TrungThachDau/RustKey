@@ -36,6 +36,10 @@ Bộ gõ tiếng Việt viết bằng Rust cho Windows, có giao diện cài đ�
 - Gõ tắt (macro), macro tự viết hoa, viết hoa chữ cái đầu câu.
 - Phím tắt chuyển Việt/Anh tuỳ chỉnh, có âm báo.
 - Chuyển thông minh: nhớ ngôn ngữ theo từng ứng dụng.
+- Loại trừ ứng dụng trong **Tuỳ chỉnh → Loại trừ ứng dụng**: chọn từ danh sách
+  ứng dụng đang chạy hoặc lối tắt menu Start, hoặc chọn tệp `.exe`. RustKey bỏ
+  qua các phím trong ứng dụng đã chọn, ở cả chế độ hook và IME. Danh sách lưu
+  theo đường dẫn tệp thực thi, không chỉ theo tên tệp.
 - Gõ qua clipboard cho ứng dụng Linux chạy qua WSLg (và RemoteApp); phím dán
   cấu hình được (Ctrl+V, Ctrl+Shift+V cho terminal, Shift+Insert).
 - Biểu tượng khay hệ thống với menu nhanh; khởi động cùng Windows.

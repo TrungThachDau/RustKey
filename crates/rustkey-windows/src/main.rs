@@ -8,6 +8,7 @@
 
 #![windows_subsystem = "windows"]
 
+mod apps;
 mod bundle;
 mod clipboard;
 mod host;

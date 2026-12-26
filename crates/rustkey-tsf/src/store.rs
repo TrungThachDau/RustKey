@@ -1,5 +1,6 @@
 //! Access to the files shared with the tray process (`%APPDATA%\RustKey`).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -25,22 +26,26 @@ enum TypingMode {
 /// The part of `settings.json` the text service cares about.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-struct SettingsFile {
-    config: Config,
+pub struct SettingsFile {
+    pub config: Config,
     typing_mode: TypingMode,
+    excluded_apps: BTreeMap<String, String>,
 }
 
-fn load_file() -> SettingsFile {
+impl SettingsFile {
+    /// Whether TSF should process keys in this executable.
+    pub fn ime_enabled_for(&self, executable: Option<&str>) -> bool {
+        self.typing_mode == TypingMode::Ime
+            && !executable.is_some_and(|path| self.excluded_apps.contains_key(path))
+    }
+}
+
+/// Configuration, or defaults when the file is missing or invalid.
+pub fn load_settings() -> SettingsFile {
     settings_path()
         .and_then(|path| fs::read_to_string(path).ok())
-        .and_then(|text| serde_json::from_str::<SettingsFile>(&text).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
-}
-
-/// Whether typing through the text service is enabled (the alternative is the
-/// keyboard hook of `rustkey.exe`).
-pub fn ime_enabled() -> bool {
-    load_file().typing_mode == TypingMode::Ime
 }
 
 fn data_dir() -> Option<PathBuf> {
@@ -49,11 +54,6 @@ fn data_dir() -> Option<PathBuf> {
 
 fn settings_path() -> Option<PathBuf> {
     Some(data_dir()?.join(SETTINGS_FILE))
-}
-
-/// Engine configuration, or the defaults when the file is missing or invalid.
-pub fn load_config() -> Config {
-    load_file().config
 }
 
 /// Macro table.
@@ -118,5 +118,15 @@ mod tests {
         assert!(default.is_ok_and(|file| file.typing_mode == TypingMode::Ime));
         let hook: Result<SettingsFile, _> = serde_json::from_str(r#"{"typing_mode":"hook"}"#);
         assert!(hook.is_ok_and(|file| file.typing_mode == TypingMode::Hook));
+    }
+
+    #[test]
+    fn ime_excludes_only_the_configured_executable_path() -> serde_json::Result<()> {
+        let file: SettingsFile = serde_json::from_str(
+            r#"{"excluded_apps":{"c:\\tools\\editor.exe":"Editor"}}"#,
+        )?;
+        assert!(!file.ime_enabled_for(Some(r"c:\tools\editor.exe")));
+        assert!(file.ime_enabled_for(Some(r"d:\tools\editor.exe")));
+        Ok(())
     }
 }

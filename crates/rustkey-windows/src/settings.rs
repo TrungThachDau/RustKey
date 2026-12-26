@@ -117,6 +117,8 @@ pub struct Settings {
     pub typing_mode: TypingMode,
     /// Per application memory keyed by the lower case executable name.
     pub apps: BTreeMap<String, AppMemory>,
+    /// Exclusions keyed by the full executable path in lower case.
+    pub excluded_apps: BTreeMap<String, String>,
 }
 
 /// `%APPDATA%\RustKey`.
@@ -151,6 +153,10 @@ fn write_atomic(path: &Path, contents: &str) -> Result<()> {
 }
 
 impl Settings {
+    pub fn excludes_app(&self, executable: &str) -> bool {
+        self.excluded_apps.contains_key(&executable.to_lowercase())
+    }
+
     /// Loads the settings, falling back to defaults when the file is missing
     /// or unreadable.
     pub fn load() -> Self {
@@ -198,6 +204,9 @@ mod tests {
             "code.exe".into(),
             AppMemory { vietnamese: false },
         );
+        settings
+            .excluded_apps
+            .insert(r"c:\tools\code.exe".into(), "Code".into());
         let text = serde_json::to_string(&settings)?;
         let parsed: Settings = serde_json::from_str(&text)?;
         assert_eq!(parsed, settings);
@@ -210,7 +219,18 @@ mod tests {
         assert!(parsed.config.quick_telex);
         assert!(parsed.config.check_spelling);
         assert!(parsed.apps.is_empty());
+        assert!(parsed.excluded_apps.is_empty());
         assert_eq!(parsed.clipboard, ClipboardSettings::default());
+        Ok(())
+    }
+
+    #[test]
+    fn exclusion_matches_full_path_regardless_of_case() -> Result<()> {
+        let settings: Settings = serde_json::from_str(
+            r#"{"excluded_apps":{"c:\\tools\\editor.exe":"Editor"}}"#,
+        )?;
+        assert!(settings.excludes_app(r"C:\Tools\Editor.EXE"));
+        assert!(!settings.excludes_app(r"D:\Tools\Editor.EXE"));
         Ok(())
     }
 

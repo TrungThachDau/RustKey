@@ -13,6 +13,10 @@ A Vietnamese input method written in Rust, with a WinUI 3 settings UI (built on
 - Macros (text shortcuts), auto-capitalized macros, capitalizing the first letter of a sentence.
 - Customizable Vietnamese/English toggle hotkey (default Ctrl + Shift) with a sound cue.
 - Smart switching: remembers the language per application.
+- Exclude apps under **Tuỳ chỉnh → Loại trừ ứng dụng**: choose a running app or
+  a Start menu shortcut, or browse for an `.exe` file. RustKey leaves keys alone
+  in excluded apps in both hook and IME modes. Exclusions are matched by the
+  full executable path, not just the filename.
 - Clipboard typing: pastes text instead of sending Unicode keystrokes, for Linux
   apps running through WSLg (and RemoteApp) that only accept key codes. *Auto*
   mode only applies to `msrdc.exe` windows; *Always* applies to every app. The

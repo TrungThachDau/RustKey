@@ -46,6 +46,7 @@ struct State {
     thread_sink_cookie: Option<u32>,
     session: Session,
     settings_stamp: Option<SystemTime>,
+    executable: Option<String>,
     /// Typing goes through the text service; otherwise keys are left to the
     /// keyboard hook of `rustkey.exe`.
     ime_enabled: bool,
@@ -57,15 +58,21 @@ struct State {
 
 impl State {
     fn new() -> Self {
-        let config = store::load_config();
+        let settings_stamp = store::settings_modified();
+        let settings = store::load_settings();
+        let executable = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.to_str().map(str::to_lowercase));
+        let ime_enabled = settings.ime_enabled_for(executable.as_deref());
         let macros = store::load_macros();
         Self {
             thread_mgr: None,
             client_id: 0,
             thread_sink_cookie: None,
-            session: Session::new(config, macros),
-            settings_stamp: store::settings_modified(),
-            ime_enabled: store::ime_enabled(),
+            session: Session::new(settings.config, macros),
+            settings_stamp,
+            executable,
+            ime_enabled,
             composition: None,
             pending: None,
             active: false,
@@ -81,10 +88,10 @@ impl State {
         let stamp = store::settings_modified();
         if stamp != self.settings_stamp {
             self.settings_stamp = stamp;
-            self.ime_enabled = store::ime_enabled();
-            let config = store::load_config();
+            let settings = store::load_settings();
+            self.ime_enabled = settings.ime_enabled_for(self.executable.as_deref());
             let macros = store::load_macros();
-            self.session.reload(config, macros);
+            self.session.reload(settings.config, macros);
         }
     }
 
@@ -138,7 +145,6 @@ impl TextService {
         let result = state.session.key(KeyInput { key, down, caps_lock });
         if let Some(vietnamese) = result.language_changed {
             tray::language_changed(vietnamese);
-            state.settings_stamp = store::settings_modified();
         }
         if result.beep {
             tray::beep();
