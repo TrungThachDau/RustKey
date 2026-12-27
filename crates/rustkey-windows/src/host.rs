@@ -186,12 +186,16 @@ impl Host {
 
     fn reload(&mut self) {
         let was_vietnamese = self.config().vietnamese;
+        let was_typing_mode = self.settings.typing_mode;
         self.settings = Settings::load();
         self.exclusion_window = null_mut();
         self.foreground_excluded = false;
         let config = self.settings.config.clone();
         self.processor.set_macros(load_macros());
         self.processor.set_config(config);
+        if self.settings.typing_mode != was_typing_mode {
+            self.processor.reset_all();
+        }
         // The language was switched from the settings window: remember it for
         // the application the user came from, or smart switch would undo it.
         if self.config().vietnamese != was_vietnamese && self.remember_app() {
@@ -334,6 +338,7 @@ impl Host {
                     TypingMode::Ime => TypingMode::Hook,
                     TypingMode::Hook => TypingMode::Ime,
                 };
+                self.processor.reset_all();
                 if self.settings.typing_mode == TypingMode::Ime {
                     ime::ensure_installed();
                 }
@@ -383,7 +388,16 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 && ime::active_in_foreground()
                 && !win::is_remote_window(unsafe { GetForegroundWindow() })
             {
-                // The text service of the foreground application handles this key.
+                // The text service of the foreground thread handles this key.
+                // SAFETY: forwarding the unmodified hook arguments.
+                return unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) };
+            }
+            if with_host(|host| host.settings.typing_mode == TypingMode::Hook) == Some(true)
+                && ime::composition_in_foreground()
+                && !win::is_remote_window(unsafe { GetForegroundWindow() })
+            {
+                // One final TSF event ends the live composition; TSF replays it
+                // unmarked so the hook can process it immediately afterwards.
                 // SAFETY: forwarding the unmodified hook arguments.
                 return unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) };
             }
@@ -640,6 +654,9 @@ pub fn run(show_settings: bool) -> Result<()> {
     unsafe {
         WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
         SetTimer(hwnd, HOOK_WATCHDOG_TIMER, HOOK_WATCHDOG_MS, None);
+    }
+    if with_host(|host| host.settings.typing_mode) == Some(TypingMode::Ime) {
+        ime::check_for_update();
     }
     if show_settings {
         open_settings();

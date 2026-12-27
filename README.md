@@ -78,6 +78,11 @@ cargo test --workspace
 3. Chọn bàn phím **RustKey** trên thanh ngôn ngữ (`Win + Space`). Gỡ bằng
    **Uninstall RustKey IME…** hoặc `rustkey.exe --uninstall-ime`.
 
+Khi khởi động ở chế độ IME hoặc khi bật lại chế độ này, RustKey kiểm tra DLL đã
+cài. Nếu DLL bị thiếu hoặc khác DLL đi kèm, RustKey hỏi trước khi cập nhật.
+Sau khi cập nhật IME, hãy đóng hẳn rồi mở lại các ứng dụng đang dùng IME để
+nạp DLL mới.
+
 Chi tiết và các hạn chế xem [README.en.md](README.en.md).
 
 > Do UIPI, muốn gõ vào cửa sổ chạy với quyền Administrator thì RustKey cũng phải

@@ -41,6 +41,9 @@ pub struct KeyResult {
     /// The key was swallowed only to update the document first and must be
     /// sent to the application again afterwards.
     pub replay: bool,
+    /// `replay` is handed to the keyboard hook rather than protected from it
+    /// with the RustKey injection marker.
+    pub replay_to_hook: bool,
     /// The language was switched by the hotkey (`true` = Vietnamese).
     pub language_changed: Option<bool>,
     /// The hotkey asks for a beep.
@@ -121,6 +124,18 @@ impl Session {
         !self.text.is_empty()
     }
 
+    /// Commits the current composition and resets the engine for a handoff to
+    /// another input path.
+    pub fn finish(&mut self) -> Option<Update> {
+        let text = std::mem::take(&mut self.text);
+        self.processor.reset();
+        (!text.is_empty()).then_some(Update {
+            delete_before: 0,
+            text,
+            end: true,
+        })
+    }
+
     /// Processes a key event.
     pub fn key(&mut self, input: KeyInput) -> KeyResult {
         let mut result = self.process(input);
@@ -195,8 +210,7 @@ impl Session {
                     }
                 }
                 OutputOp::Char(c) => self.text.push(c),
-                OutputOp::Key(KEY_ENTER) => self.text.push('\n'),
-                OutputOp::Key(KEY_TAB) => self.text.push('\t'),
+                OutputOp::Key(KEY_ENTER | KEY_TAB) => result.replay = true,
                 OutputOp::Key(_) => {}
             }
         }
@@ -375,5 +389,50 @@ mod tests {
         }
         document.press(&mut session, KEY_SPACE);
         assert_eq!(document.text(), "Việt Nam ");
+    }
+
+    #[test]
+    fn enter_that_expands_a_macro_is_replayed_without_a_newline() {
+        let mut macros = MacroTable::default();
+        assert!(macros.add("vn", "Việt Nam").is_ok());
+        let mut session = Session::new(Config::default(), macros);
+        for key in [KEY_V, KEY_N] {
+            session.key(KeyInput::down(key));
+        }
+
+        let result = session.key(KeyInput::down(KEY_ENTER));
+
+        assert_eq!(
+            result,
+            KeyResult {
+                eaten: true,
+                update: Some(Update {
+                    delete_before: 0,
+                    text: "Việt Nam".into(),
+                    end: true,
+                }),
+                replay: true,
+                replay_to_hook: false,
+                language_changed: None,
+
+                beep: false,
+            }
+        );
+    }
+
+    #[test]
+    fn finish_commits_text_and_clears_the_composition() {
+        let mut session = vietnamese();
+        session.key(KeyInput::down(KEY_V));
+
+        assert_eq!(
+            session.finish(),
+            Some(Update {
+                delete_before: 0,
+                text: "v".into(),
+                end: true,
+            })
+        );
+        assert!(!session.is_composing());
     }
 }

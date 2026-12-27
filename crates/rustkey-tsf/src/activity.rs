@@ -1,15 +1,27 @@
-//! Tells the tray process that this process hosts the text service, so its
-//! keyboard hook can leave the keys to the text service.
+//! Tells the tray process where the text service is active.
 //!
-//! The marker is a named event, `Local\RustKey.Ime.<process id>`, that exists
-//! while at least one thread of the process has the text service active.
+//! Markers are scoped to the UI thread that owns the TSF manager. The tray
+//! process can therefore distinguish another UI thread in the same process.
 
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
-use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId};
+use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, GetCurrentThreadId};
 use windows::core::PCWSTR;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum MarkerKind {
+    Active,
+    Composing,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct MarkerKey {
+    thread: u32,
+    kind: MarkerKind,
+}
 
 struct Marker {
     users: usize,
@@ -17,12 +29,14 @@ struct Marker {
     handle: isize,
 }
 
-static MARKER: Mutex<Marker> = Mutex::new(Marker { users: 0, handle: 0 });
+static MARKERS: OnceLock<Mutex<HashMap<MarkerKey, Marker>>> = OnceLock::new();
 
-fn event_name() -> Vec<u16> {
-    // SAFETY: GetCurrentProcessId has no preconditions.
-    let pid = unsafe { GetCurrentProcessId() };
-    format!("Local\\RustKey.Ime.{pid}\0").encode_utf16().collect()
+fn event_name(process: u32, thread: u32, kind: MarkerKind) -> String {
+    let suffix = match kind {
+        MarkerKind::Active => "Active",
+        MarkerKind::Composing => "Composing",
+    };
+    format!("Local\\RustKey.Ime.{process}.{thread}.{suffix}\0")
 }
 
 /// Whether this process is the Remote Desktop client that shows WSLg and
@@ -41,31 +55,107 @@ pub fn is_remote_host() -> bool {
     })
 }
 
-/// A thread activated the text service.
-pub fn enter() {
+/// A thread activated the text service. Returns the thread id used to balance
+/// this activation during deactivation.
+pub fn enter() -> Option<u32> {
     if is_remote_host() {
-        return;
+        return None;
     }
-    let Ok(mut marker) = MARKER.lock() else { return };
-    marker.users += 1;
-    if marker.users == 1 {
-        let name = event_name();
-        // SAFETY: `name` is a null terminated UTF-16 string.
-        if let Ok(handle) = unsafe { CreateEventW(None, true, false, PCWSTR(name.as_ptr())) } {
-            marker.handle = handle.0 as isize;
-        }
-    }
+    // SAFETY: GetCurrentThreadId has no preconditions.
+    let thread = unsafe { GetCurrentThreadId() };
+    enter_marker(MarkerKey {
+        thread,
+        kind: MarkerKind::Active,
+    });
+    Some(thread)
 }
 
-/// A thread deactivated the text service.
-pub fn leave() {
-    let Ok(mut marker) = MARKER.lock() else { return };
-    marker.users = marker.users.saturating_sub(1);
-    if marker.users == 0 && marker.handle != 0 {
+/// The activated thread is leaving the text service.
+pub fn leave(thread: u32) {
+    leave_marker(MarkerKey {
+        thread,
+        kind: MarkerKind::Active,
+    });
+}
+
+/// A composition became live on `thread`.
+pub fn enter_composition(thread: u32) {
+    enter_marker(MarkerKey {
+        thread,
+        kind: MarkerKind::Composing,
+    });
+}
+
+/// The composition no longer requires keys to pass through to TSF.
+pub fn leave_composition(thread: u32) {
+    leave_marker(MarkerKey {
+        thread,
+        kind: MarkerKind::Composing,
+    });
+}
+
+fn markers() -> &'static Mutex<HashMap<MarkerKey, Marker>> {
+    MARKERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn enter_marker(key: MarkerKey) {
+    let Ok(mut markers) = markers().lock() else { return };
+    if let Some(marker) = markers.get_mut(&key) {
+        marker.users = marker.users.saturating_add(1);
+        return;
+    }
+    // SAFETY: GetCurrentProcessId has no preconditions.
+    let process = unsafe { GetCurrentProcessId() };
+    let name = event_name(process, key.thread, key.kind)
+        .encode_utf16()
+        .collect::<Vec<_>>();
+    // SAFETY: `name` is a null terminated UTF-16 string.
+    let Ok(handle) = (unsafe { CreateEventW(None, true, false, PCWSTR(name.as_ptr())) }) else {
+        return;
+    };
+    markers.insert(
+        key,
+        Marker {
+            users: 1,
+            handle: handle.0 as isize,
+        },
+    );
+}
+
+fn leave_marker(key: MarkerKey) {
+    let Ok(mut markers) = markers().lock() else { return };
+    let remove = if let Some(marker) = markers.get_mut(&key) {
+        marker.users = marker.users.saturating_sub(1);
+        marker.users == 0
+    } else {
+        false
+    };
+    if remove {
+        let Some(marker) = markers.remove(&key) else { return };
         // SAFETY: the handle was returned by CreateEventW and is closed once.
         unsafe {
             let _ = CloseHandle(HANDLE(marker.handle as *mut _));
         }
-        marker.handle = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marker_names_include_the_ui_thread() {
+        assert_eq!(
+            event_name(12, 34, MarkerKind::Active),
+            "Local\\RustKey.Ime.12.34.Active\0"
+        );
+    }
+
+    #[test]
+    fn composition_marker_has_a_distinct_name() {
+        assert_eq!(
+            event_name(12, 34, MarkerKind::Composing),
+            "Local\\RustKey.Ime.12.34.Composing\0"
+        );
     }
 }

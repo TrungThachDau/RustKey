@@ -111,9 +111,13 @@ cargo test --workspace
 
 How it works together with `rustkey.exe`:
 
-- Any app using the RustKey keyboard types through the IME automatically; the
-  `rustkey.exe` hook ignores keys in that app (detected via the
-  `Local\RustKey.Ime.<pid>` event). All other apps keep typing through the hook.
+- The `rustkey.exe` hook leaves keys to the IME on threads where it is active.
+  If an older installed DLL only reports activity for the whole process, the
+  hook honors that signal too so both components do not handle the same keys.
+- When RustKey starts in IME mode or you switch to it, RustKey offers to update
+  an existing installation if the registered DLL is missing or differs from
+  the bundled DLL. After updating the IME, fully quit and reopen any apps that
+  already loaded it.
 - The **"Typing through the Windows input method" switch** (settings window,
   More options page, System section; or the "Typing
   through IME" item in the tray menu) toggles between *IME (TSF)* and *Keyboard

@@ -4,23 +4,28 @@
 //! where it is active type through it, so the keyboard hook must leave their
 //! keys alone. Everywhere else the hook keeps working as before.
 
+use std::ffi::OsString;
 use std::fs;
-use std::os::windows::ffi::OsStrExt;
+use std::io;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
 use anyhow::{Context, Result, bail};
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, FreeLibrary};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, FreeLibrary,
+};
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::Threading::OpenEventW;
 use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MessageBoxW,
-    SW_HIDE,
+    GetForegroundWindow, GetWindowThreadProcessId, IDYES, MB_DEFBUTTON2, MB_ICONERROR,
+    MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_SETFOREGROUND, MB_YESNO, MESSAGEBOX_STYLE,
+    MessageBoxW, SW_HIDE,
 };
 
-use crate::win::{log, wide};
+use crate::win::{InstanceGuard, log, wide};
 
 /// Command line switch that installs the text service.
 pub const INSTALL_ARG: &str = "--install-ime";
@@ -32,19 +37,38 @@ const DLL_NAME: &str = "rustkey_tsf.dll";
 const CLSID_KEY: &str = r"SOFTWARE\Classes\CLSID\{7E2C1F3A-5B0D-4E8A-9C61-3D5A8F2B7E10}\InprocServer32";
 const SYNCHRONIZE: u32 = 0x0010_0000;
 const TITLE: &str = "RustKey";
+const UPDATE_PROMPT_MUTEX: &str = "Local\\RustKey.ImeUpdatePrompt";
 
-/// Whether the foreground application hosts the active text service.
-///
-/// The text service publishes a named event `Local\RustKey.Ime.<pid>` for
-/// every process in which it is active.
+/// Whether the foreground application thread hosts the active text service.
 pub fn active_in_foreground() -> bool {
+    foreground_thread().is_some_and(|(pid, thread)| active_on_thread(pid, thread))
+}
+
+/// Whether that thread owns a TSF composition that must be ended before a
+/// switch from IME mode to the keyboard hook.
+pub fn composition_in_foreground() -> bool {
+    foreground_thread().is_some_and(|(pid, thread)| thread_has_marker(pid, thread, "Composing"))
+}
+
+fn foreground_thread() -> Option<(u32, u32)> {
     let mut pid = 0;
-    // SAFETY: `pid` is a valid out pointer; a null window yields pid 0.
-    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
-    if pid == 0 {
-        return false;
-    }
-    let name = wide(&format!("Local\\RustKey.Ime.{pid}"));
+    // SAFETY: `pid` is a valid out pointer; a null window yields thread 0.
+    let thread = unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
+    (pid != 0 && thread != 0).then_some((pid, thread))
+}
+
+fn active_on_thread(pid: u32, thread: u32) -> bool {
+    thread_has_marker(pid, thread, "Active")
+        // An older registered DLL may still be loaded after updating the tray.
+        || marker_exists(&format!("Local\\RustKey.Ime.{pid}"))
+}
+
+fn thread_has_marker(pid: u32, thread: u32, kind: &str) -> bool {
+    marker_exists(&format!("Local\\RustKey.Ime.{pid}.{thread}.{kind}"))
+}
+
+fn marker_exists(name: &str) -> bool {
+    let name = wide(name);
     // SAFETY: `name` is a valid null terminated string.
     let event = unsafe { OpenEventW(SYNCHRONIZE, 0, name.as_ptr()) };
     if event.is_null() {
@@ -74,8 +98,19 @@ pub fn foreign_layout_in_foreground() -> bool {
 
 /// Whether the text service is registered with Windows.
 pub fn installed() -> bool {
+    match registered_dll() {
+        Ok(path) => path.is_some(),
+        Err(error) => {
+            log(&format!("cannot read the IME registration: {error:#}"));
+            false
+        }
+    }
+}
+
+fn registered_dll() -> Result<Option<PathBuf>> {
     let key = wide(CLSID_KEY);
-    // SAFETY: valid string; no data buffer is requested.
+    let mut bytes = 0;
+    // SAFETY: `key` is null terminated and `bytes` is a valid size output.
     let status = unsafe {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,
@@ -84,10 +119,40 @@ pub fn installed() -> bool {
             RRF_RT_REG_SZ,
             null_mut(),
             null_mut(),
-            null_mut(),
+            &mut bytes,
         )
     };
-    status == ERROR_SUCCESS
+    match status {
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => return Ok(None),
+        ERROR_SUCCESS => {}
+        error => return Err(io::Error::from_raw_os_error(error as i32).into()),
+    }
+
+    let mut buffer = vec![0u16; (bytes as usize).div_ceil(2)];
+    // SAFETY: `buffer` holds at least `bytes` bytes of writable storage.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            null(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(status as i32).into());
+    }
+    let end = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .context("IME registration is missing a string terminator")?;
+    let path = PathBuf::from(OsString::from_wide(&buffer[..end]));
+    if !path.is_absolute() {
+        bail!("IME registration does not point to an absolute path");
+    }
+    Ok(Some(path))
 }
 
 /// Handles `--install-ime` / `--uninstall-ime`: elevates if needed. A message
@@ -113,10 +178,57 @@ pub fn request(install: bool) {
     std::thread::spawn(move || run_command(install));
 }
 
-/// Registers the text service without asking, unless it already is.
+/// Installs a missing IME, or offers to update an existing installation.
 pub fn ensure_installed() {
-    if !installed() {
-        std::thread::spawn(|| run_command(true));
+    schedule_check(true);
+}
+
+/// Checks an existing IME without installing it for first-time users.
+pub fn check_for_update() {
+    schedule_check(false);
+}
+
+fn schedule_check(install_if_missing: bool) {
+    std::thread::spawn(move || {
+        if let Err(error) = check_installation(install_if_missing) {
+            log(&format!("cannot check the IME installation: {error:#}"));
+        }
+    });
+}
+
+fn check_installation(install_if_missing: bool) -> Result<()> {
+    let Some(installed) = registered_dll()? else {
+        if install_if_missing {
+            run_command(true);
+        }
+        return Ok(());
+    };
+    let bundled = bundled_dll_path()?;
+    if dll_update_needed(&bundled, &installed)?
+        && let Some(_prompt) = InstanceGuard::acquire(UPDATE_PROMPT_MUTEX)
+        && message_box(
+            "DLL IME đã đăng ký bị thiếu hoặc không khớp với bản đi kèm RustKey. \
+             Cập nhật IME ngay?\n\nSau khi cập nhật, hãy đóng hẳn rồi mở lại \
+             các ứng dụng đang dùng IME.",
+            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND,
+        )? == IDYES
+    {
+        run_command(true);
+    }
+    Ok(())
+}
+
+fn dll_update_needed(bundled: &Path, installed: &Path) -> Result<bool> {
+    let bundled_contents = match fs::read(bundled) {
+        Ok(contents) => contents,
+        // The standalone executable can be distributed without the optional IME.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error).with_context(|| format!("reading {}", bundled.display())),
+    };
+    match fs::read(installed) {
+        Ok(contents) => Ok(contents != bundled_contents),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error).with_context(|| format!("reading {}", installed.display())),
     }
 }
 
@@ -142,15 +254,19 @@ fn uninstall_service() -> Result<()> {
 }
 
 fn dll_beside_launcher() -> Result<PathBuf> {
-    let exe = crate::bundle::launcher_exe()?;
-    let dll = exe
-        .parent()
-        .context("không xác định được thư mục của rustkey.exe")?
-        .join(DLL_NAME);
+    let dll = bundled_dll_path()?;
     if !dll.is_file() {
         bail!("không tìm thấy {DLL_NAME} cạnh rustkey.exe");
     }
     Ok(dll)
+}
+
+fn bundled_dll_path() -> Result<PathBuf> {
+    let exe = crate::bundle::launcher_exe()?;
+    Ok(exe
+        .parent()
+        .context("không xác định được thư mục của rustkey.exe")?
+        .join(DLL_NAME))
 }
 
 /// Program Files is writable by administrators only, which matters because
@@ -252,8 +368,88 @@ fn relaunch_elevated(arg: &str) -> Result<()> {
 
 fn message(text: &str, error: bool) {
     let flags = MB_OK | if error { MB_ICONERROR } else { MB_ICONINFORMATION };
+    if let Err(error) = message_box(text, flags) {
+        log(&format!("cannot show the IME message: {error:#}"));
+    }
+}
+
+fn message_box(text: &str, flags: MESSAGEBOX_STYLE) -> io::Result<i32> {
     let text = wide(text);
     let title = wide(TITLE);
     // SAFETY: valid null terminated strings; no owner window.
-    unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), flags) };
+    let response = unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), flags) };
+    if response == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(response)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{
+        CreateEventW, GetCurrentProcessId, GetCurrentThreadId,
+    };
+
+    fn create_marker(name: &str) -> std::io::Result<OwnedHandle> {
+        let name = wide(name);
+        // SAFETY: `name` is a null-terminated event name; no security attributes are supplied.
+        let event = unsafe { CreateEventW(null(), 1, 0, name.as_ptr()) };
+        if event.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: the returned handle is valid and owned by the caller.
+        Ok(unsafe { OwnedHandle::from_raw_handle(event) })
+    }
+
+    #[test]
+    fn active_ime_supports_current_and_legacy_markers() -> std::io::Result<()> {
+        // SAFETY: these functions have no preconditions.
+        let (pid, thread) = unsafe { (GetCurrentProcessId(), GetCurrentThreadId()) };
+        assert!(!active_on_thread(pid, thread));
+        let marker = create_marker(&format!("Local\\RustKey.Ime.{pid}.{thread}.Active"))?;
+        assert!(active_on_thread(pid, thread));
+        assert!(!active_on_thread(pid, thread ^ 1));
+        drop(marker);
+
+        let marker = create_marker(&format!("Local\\RustKey.Ime.{pid}"))?;
+        assert!(active_on_thread(pid, thread));
+        assert!(!thread_has_marker(pid, thread, "Composing"));
+        drop(marker);
+        assert!(!active_on_thread(pid, thread));
+        Ok(())
+    }
+
+    #[test]
+    fn ime_update_requires_a_bundle_and_detects_different_dll_contents() -> Result<()> {
+        struct Fixture(PathBuf);
+
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_file(self.0.join("bundled.dll"));
+                let _ = fs::remove_file(self.0.join("registered.dll"));
+                let _ = fs::remove_dir(&self.0);
+            }
+        }
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("rustkey-ime-{}-{stamp}", std::process::id()));
+        fs::create_dir(&dir)?;
+        let fixture = Fixture(dir);
+        let bundled = fixture.0.join("bundled.dll");
+        let registered = fixture.0.join("registered.dll");
+
+        assert!(!dll_update_needed(&bundled, &registered)?);
+        fs::write(&bundled, b"new")?;
+        assert!(dll_update_needed(&bundled, &registered)?);
+        fs::write(&registered, b"new")?;
+        assert!(!dll_update_needed(&bundled, &registered)?);
+        fs::write(&registered, b"old")?;
+        assert!(dll_update_needed(&bundled, &registered)?);
+        Ok(())
+    }
 }
