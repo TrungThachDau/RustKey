@@ -105,6 +105,10 @@ struct Host {
     /// Foreground window last checked against the exclusions.
     exclusion_window: HWND,
     foreground_excluded: bool,
+    /// Last focused control RustKey processed through the hook.
+    hook_window: HWND,
+    /// A console accepts text, not the browser workaround's temporary character.
+    hook_console: bool,
 }
 
 impl Host {
@@ -282,17 +286,42 @@ impl Host {
         })
     }
 
-    /// Runs a key event through the processor and delivers the output.
-    /// Returns `true` if the original key must be swallowed.
-    fn handle_key(&mut self, event: KeyInput, original: INPUT) -> bool {
-        // The key hook may run before the foreground event is delivered.
-        // SAFETY: GetForegroundWindow has no memory safety requirements.
-        if !self.settings.excluded_apps.is_empty()
-            && self.is_excluded(unsafe { GetForegroundWindow() })
-        {
+    fn route_key(&mut self, foreground: HWND, event: KeyInput, original: INPUT) -> bool {
+        if self.is_excluded(foreground) {
+            self.hook_window = null_mut();
             return false;
         }
-        let output = self.processor.handle_key(event);
+        let target = ime::KeyboardTarget::from_foreground(foreground);
+        let leave_to_windows = target.as_ref().is_some_and(|target| {
+            let tsf_owns_key = match self.settings.typing_mode {
+                TypingMode::Ime => target.has_active_ime(),
+                // Let TSF finish any in-flight word without re-injecting this key.
+                TypingMode::Hook => target.has_composition(),
+            };
+            target.uses_foreign_layout()
+                || (tsf_owns_key && !win::is_remote_window(foreground))
+        });
+        let window = if leave_to_windows {
+            null_mut()
+        } else {
+            target.map_or(foreground, |target| target.window)
+        };
+        if self.hook_window != window {
+            self.processor.handle_mouse_click();
+            self.processor.reset_all();
+            self.hook_window = window;
+            self.hook_console = !window.is_null() && ime::is_console_window(foreground);
+        }
+        !leave_to_windows && self.handle_key(event, original)
+    }
+
+    /// Runs a key event through the hook processor and delivers the output.
+    fn handle_key(&mut self, event: KeyInput, original: INPUT) -> bool {
+        let output = if self.hook_console {
+            self.processor.handle_key_without_browser_workaround(event)
+        } else {
+            self.processor.handle_key(event)
+        };
         if output.beep {
             // SAFETY: MessageBeep has no memory safety requirements.
             unsafe { MessageBeep(MB_OK) };
@@ -384,28 +413,9 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             let caps_lock = unsafe { GetKeyState(i32::from(VK_CAPITAL)) } & 1 != 0;
             let event = KeyInput { key, down, caps_lock };
             let original = input::replay_input(info.vkCode, info.scanCode, info.flags);
-            if with_host(|host| host.settings.typing_mode == TypingMode::Ime) != Some(false)
-                && ime::active_in_foreground()
-                && !win::is_remote_window(unsafe { GetForegroundWindow() })
-            {
-                // The text service of the foreground thread handles this key.
-                // SAFETY: forwarding the unmodified hook arguments.
-                return unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) };
-            }
-            if with_host(|host| host.settings.typing_mode == TypingMode::Hook) == Some(true)
-                && ime::composition_in_foreground()
-                && !win::is_remote_window(unsafe { GetForegroundWindow() })
-            {
-                // One final TSF event ends the live composition; TSF replays it
-                // unmarked so the hook can process it immediately afterwards.
-                // SAFETY: forwarding the unmodified hook arguments.
-                return unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) };
-            }
-            if ime::foreign_layout_in_foreground() {
-                // SAFETY: forwarding the unmodified hook arguments.
-                return unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) };
-            }
-            if with_host(|host| host.handle_key(event, original)) == Some(true) {
+            // SAFETY: GetForegroundWindow has no memory safety requirements.
+            let foreground = unsafe { GetForegroundWindow() };
+            if with_host(|host| host.route_key(foreground, event, original)) == Some(true) {
                 return 1;
             }
         }
@@ -643,6 +653,8 @@ pub fn run(show_settings: bool) -> Result<()> {
         foreground_process: 0,
         exclusion_window: null_mut(),
         foreground_excluded: false,
+        hook_window: null_mut(),
+        hook_console: false,
     };
     host.refresh_tray();
     host.save();

@@ -106,14 +106,19 @@ cargo test --workspace
    `rustkey.exe --install-ime`). Administrator rights are required: the DLL is
    copied to `%ProgramFiles%\RustKey\` and registered with `DllRegisterServer`.
 3. Select the **RustKey** keyboard in the language bar (`Win + Space`), under
-   English (US) or Vietnamese. Uninstall via **Uninstall RustKey IME…** or
+   English (US). Uninstall via **Uninstall RustKey IME…** or
    `rustkey.exe --uninstall-ime`.
 
 How it works together with `rustkey.exe`:
 
-- The `rustkey.exe` hook leaves keys to the IME on threads where it is active.
+- The `rustkey.exe` hook leaves keys to the IME when the focused control's
+  thread is using the RustKey text service.
   If an older installed DLL only reports activity for the whole process, the
   hook honors that signal too so both components do not handle the same keys.
+- Windows Terminal, Windows console windows, and WSLg/RemoteApp automatically
+  use the hook without changing the mode of other apps. The browser workaround
+  is not applied in Windows terminals. This rule does not include IDE-integrated
+  terminals.
 - When RustKey starts in IME mode or you switch to it, RustKey offers to update
   an existing installation if the registered DLL is missing or differs from
   the bundled DLL. After updating the IME, fully quit and reopen any apps that
@@ -121,15 +126,17 @@ How it works together with `rustkey.exe`:
 - The **"Typing through the Windows input method" switch** (settings window,
   More options page, System section; or the "Typing
   through IME" item in the tray menu) toggles between *IME (TSF)* and *Keyboard
-  hook*. In Hook mode, the hook handles every app and the IME passes keys
-  through untouched. The value is stored in `settings.json` (`typing_mode`:
+  hook*. When switching to Hook, any live IME word is committed before the
+  original key is passed through. The value is stored in `settings.json` (`typing_mode`:
   `"ime"` by default or `"hook"`) and takes effect immediately without
   restarting apps.
 - The IME reads the same `settings.json` / `macros.txt` and reloads them when
   the files change. The Vietnamese/English hotkey in the IME writes back to
   `settings.json` and notifies the tray process to update its icon.
-- Non-letter keys (Enter, arrows, shortcuts, ...) end the current word and are
-  then forwarded to the application.
+- Enter, Tab, arrows, and application shortcuts commit the current word. The
+  application receives the original key, not a simulated replacement. If an
+  app rejects a TSF edit before any text is written, the original key still
+  reaches it.
 
 Limitations: it does not work in UWP/AppContainer apps or on the sign-in
 screen; the engine assumes a US keyboard; the text being typed is not

@@ -198,6 +198,15 @@ pub struct HotkeyDetector {
 }
 
 impl HotkeyDetector {
+    /// Reconcile keys missed while another input context had focus.
+    pub(crate) fn sync_modifiers(&mut self, modifiers: Modifiers) {
+        if self.flag != modifiers {
+            self.reset();
+            self.flag = modifiers;
+            self.has_just_used_hotkey = !modifiers.is_empty();
+        }
+    }
+
     /// Currently held modifiers.
     pub fn modifiers(&self) -> Modifiers {
         self.flag
@@ -240,7 +249,7 @@ impl HotkeyDetector {
             }
             self.has_just_used_hotkey = !self.last_flag.is_empty();
         } else if modifier.is_some() {
-            if self.last_flag.is_empty() || self.last_flag < self.flag {
+            if self.last_flag < self.flag && (down || !self.last_flag.is_empty()) {
                 self.last_flag = self.flag;
             } else if self.last_flag > self.flag {
                 if hotkey.key.is_none() && hotkey.matches(self.last_flag, None) {
@@ -276,14 +285,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn releasing_modifiers_held_at_focus_does_not_trigger_a_hotkey() {
+        let hotkey = Hotkey {
+            shift: false,
+            ..Hotkey::default()
+        };
+        let mut detector = HotkeyDetector::default();
+        detector.sync_modifiers(Modifiers::CONTROL | Modifiers::SHIFT);
+        assert!(
+            detector
+                .handle(KEY_LEFT_SHIFT, false, &hotkey, false, false)
+                .1
+                .is_empty()
+        );
+        assert!(
+            detector
+                .handle(KEY_LEFT_CONTROL, false, &hotkey, false, false)
+                .1
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn modifier_only_hotkey_fires_on_release() {
         let hotkey = Hotkey::default();
         let mut d = HotkeyDetector::default();
-        assert!(d.handle(KEY_LEFT_CONTROL, true, &hotkey, false, false).1.is_empty());
-        assert!(d.handle(KEY_LEFT_SHIFT, true, &hotkey, false, false).1.is_empty());
+        assert!(
+            d.handle(KEY_LEFT_CONTROL, true, &hotkey, false, false)
+                .1
+                .is_empty()
+        );
+        assert!(
+            d.handle(KEY_LEFT_SHIFT, true, &hotkey, false, false)
+                .1
+                .is_empty()
+        );
         let (_, actions) = d.handle(KEY_LEFT_SHIFT, false, &hotkey, false, false);
         assert_eq!(actions, vec![HotkeyAction::SwitchLanguage]);
-        assert!(d.handle(KEY_LEFT_CONTROL, false, &hotkey, false, false).1.is_empty());
+        assert!(
+            d.handle(KEY_LEFT_CONTROL, false, &hotkey, false, false)
+                .1
+                .is_empty()
+        );
     }
 
     #[test]
@@ -294,8 +337,16 @@ mod tests {
         d.handle(KEY_LEFT_SHIFT, true, &hotkey, false, false);
         d.handle(KEY_A, true, &hotkey, false, false);
         d.handle(KEY_A, false, &hotkey, false, false);
-        assert!(d.handle(KEY_LEFT_SHIFT, false, &hotkey, false, false).1.is_empty());
-        assert!(d.handle(KEY_LEFT_CONTROL, false, &hotkey, false, false).1.is_empty());
+        assert!(
+            d.handle(KEY_LEFT_SHIFT, false, &hotkey, false, false)
+                .1
+                .is_empty()
+        );
+        assert!(
+            d.handle(KEY_LEFT_CONTROL, false, &hotkey, false, false)
+                .1
+                .is_empty()
+        );
     }
 
     #[test]

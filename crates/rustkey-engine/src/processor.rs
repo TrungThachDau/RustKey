@@ -264,6 +264,11 @@ impl Processor {
         self.hotkeys.modifiers()
     }
 
+    /// Updates held modifiers without treating them as a hotkey chord.
+    pub fn sync_modifiers(&mut self, modifiers: Modifiers) {
+        self.hotkeys.sync_modifiers(modifiers);
+    }
+
     /// Forgets the current word (e.g. on focus change).
     pub fn reset(&mut self) {
         self.engine.start_new_session();
@@ -294,6 +299,15 @@ impl Processor {
 
     /// Processes one keyboard event.
     pub fn handle_key(&mut self, input: KeyInput) -> Output {
+        self.process_key(input, self.config().fix_recommend_browser)
+    }
+
+    /// Processes an event without the browser-specific temporary character.
+    pub fn handle_key_without_browser_workaround(&mut self, input: KeyInput) -> Output {
+        self.process_key(input, false)
+    }
+
+    fn process_key(&mut self, input: KeyInput, fix_browser: bool) -> Output {
         let key = input.key;
         if !input.down && self.swallowed_key == Some(key) {
             self.swallowed_key = None;
@@ -350,9 +364,9 @@ impl Processor {
         let mut result = if self.engine.config().vietnamese {
             self.engine
                 .handle_event(KeyEvent::Keyboard, KeyState::KeyDown, key, caps_status, other_control);
-            self.emit(typed)
+            self.emit(typed, fix_browser)
         } else {
-            self.handle_english(key, caps_status != 0, other_control, typed)
+            self.handle_english(key, caps_status != 0, other_control, typed, fix_browser)
         };
         result.language_changed = output.language_changed;
         result.beep = output.beep;
@@ -372,7 +386,14 @@ impl Processor {
         }
     }
 
-    fn handle_english(&mut self, key: KeyCode, caps: bool, other_control: bool, typed: u32) -> Output {
+    fn handle_english(
+        &mut self,
+        key: KeyCode,
+        caps: bool,
+        other_control: bool,
+        typed: u32,
+        fix_browser: bool,
+    ) -> Output {
         let config = self.engine.config();
         if !(config.use_macro && config.use_macro_in_english_mode) {
             return Output::pass_through();
@@ -380,15 +401,14 @@ impl Processor {
         self.engine
             .english_mode(KeyState::KeyDown, key, caps, other_control);
         if self.engine.state().code == HookCode::ReplaceMacro {
-            self.emit(typed)
+            self.emit(typed, fix_browser)
         } else {
             Output::pass_through()
         }
     }
 
     /// Converts the engine state into output operations.
-    fn emit(&mut self, typed: u32) -> Output {
-        let fix_browser = self.engine.config().fix_recommend_browser;
+    fn emit(&mut self, typed: u32, fix_browser: bool) -> Output {
         let state = self.engine.state();
         let code = state.code;
         let ext_code = state.ext_code;

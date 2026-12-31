@@ -8,6 +8,7 @@
 //! with `SendInput`.
 
 mod activity;
+mod edit;
 mod registry;
 mod service;
 mod session;
@@ -118,7 +119,9 @@ pub extern "system" fn DllUnregisterServer() -> HRESULT {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use windows::Win32::UI::TextServices::ITfTextInputProcessor;
+    use windows::Win32::UI::TextServices::{
+        ITfTextInputProcessor, ITfTextInputProcessorEx, TF_TMAE_CONSOLE,
+    };
 
     #[test]
     fn factory_should_create_text_service_and_track_its_lifetime() {
@@ -132,6 +135,11 @@ mod tests {
         let factory = unsafe { IClassFactory::from_raw(object) };
         let service: ITfTextInputProcessor = unsafe { factory.CreateInstance(None) }.unwrap();
         assert_eq!(DllCanUnloadNow(), S_FALSE);
+        {
+            let extended = service.cast::<ITfTextInputProcessorEx>().unwrap();
+            // A console activation must return before accessing its thread manager.
+            unsafe { extended.ActivateEx(None, 0, TF_TMAE_CONSOLE) }.unwrap();
+        }
         drop(service);
         assert_eq!(DllCanUnloadNow(), S_OK);
     }

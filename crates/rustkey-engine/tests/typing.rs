@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use rustkey_engine::keys::{self, KeyCode, char_to_key_code};
-use rustkey_engine::{CAPS_MASK, Config, InputType, KeyInput, MacroTable, Processor};
+use rustkey_engine::{CAPS_MASK, Config, InputType, KeyInput, MacroTable, OutputOp, Processor};
 
 /// Types `input` and returns the resulting text. `\u{8}` is backspace.
 fn type_text(processor: &mut Processor, input: &str) -> String {
@@ -40,6 +40,19 @@ fn with(f: impl FnOnce(&mut Config)) -> Processor {
     let mut config = Config::default();
     f(&mut config);
     Processor::new(config)
+}
+
+#[test]
+fn terminal_output_omits_the_browser_workaround_without_changing_the_setting() {
+    let mut processor = with(|config| config.fix_recommend_browser = true);
+    processor.handle_key_without_browser_workaround(KeyInput::down(keys::KEY_A));
+    let output = processor.handle_key_without_browser_workaround(KeyInput::down(keys::KEY_S));
+    assert_eq!(output.ops, [OutputOp::Backspace, OutputOp::Char('á')]);
+
+    processor.reset();
+    processor.handle_key(KeyInput::down(keys::KEY_A));
+    let browser_output = processor.handle_key(KeyInput::down(keys::KEY_S));
+    assert_eq!(browser_output.ops.first(), Some(&OutputOp::Char('\u{202F}')));
 }
 
 #[test]

@@ -1,83 +1,48 @@
-//! Platform independent composition logic of the text service.
-//!
-//! A [`Session`] feeds key events to the engine and keeps the text of the word
-//! being typed (the TSF *composition*). The engine reasons about characters
-//! already on screen ("delete 2, type `ệ`"); the session replays those
-//! operations on the composition text and reports the resulting document edit
-//! as an [`Update`], so the COM layer only has to mirror it into the document.
+//! Converts the engine's keyboard output into edits of one TSF composition.
 
 use rustkey_engine::keys::{
-    KEY_ALT, KEY_CONTROL, KEY_DELETE, KEY_ENTER, KEY_LEFT_ALT, KEY_LEFT_BRACKET, KEY_LEFT_CONTROL,
-    KEY_LEFT_META, KEY_LEFT_SHIFT, KEY_RIGHT_ALT, KEY_RIGHT_BRACKET, KEY_RIGHT_CONTROL,
-    KEY_RIGHT_META, KEY_RIGHT_SHIFT, KEY_SHIFT, KEY_TAB, KeyCode, is_letter, is_number,
-    key_code_to_char,
+    KEY_DELETE, KEY_LEFT_BRACKET, KEY_NUM_LOCK, KEY_RIGHT_BRACKET, KEY_SCROLL_LOCK, KEY_SPACE,
+    KeyCode, is_letter, is_number, key_code_to_char,
 };
 use rustkey_engine::{CAPS_MASK, Config, KeyInput, MacroTable, Modifiers, OutputOp, Processor};
 
-/// Virtual key of Caps Lock, which never ends a word.
 const KEY_CAPS_LOCK: KeyCode = 0x14;
+/// Bound the history used to verify an engine edit beyond a committed boundary.
+const TAIL_BYTES: usize = 512;
 
-/// How the document must change after a key event.
+/// A document edit, optionally including a verified suffix of the previous word.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Update {
-    /// Characters to delete in front of the composition (the engine removed
-    /// text that is not part of it, e.g. typed before the text service took
-    /// over).
-    pub delete_before: usize,
-    /// New text of the composition.
-    pub text: String,
-    /// The composition ends after `text` is written (the text is committed).
-    pub end: bool,
+pub enum Update {
+    /// End the composition without rewriting it.
+    Commit,
+    /// Replace the composition (or current selection when starting a word).
+    Replace {
+        preceding: String,
+        text: String,
+        end: bool,
+    },
 }
 
-/// Result of one key event.
+/// The edit to apply before deciding whether the application gets the original key.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeyResult {
-    /// The application must not process the key itself. Always `true` when
-    /// there is an `update`, so that the application calls the service back.
     pub eaten: bool,
-    /// Document change to perform before the key is processed further.
     pub update: Option<Update>,
-    /// The key was swallowed only to update the document first and must be
-    /// sent to the application again afterwards.
-    pub replay: bool,
-    /// `replay` is handed to the keyboard hook rather than protected from it
-    /// with the RustKey injection marker.
-    pub replay_to_hook: bool,
-    /// The language was switched by the hotkey (`true` = Vietnamese).
     pub language_changed: Option<bool>,
-    /// The hotkey asks for a beep.
     pub beep: bool,
 }
 
-/// Engine plus the text of the current composition.
+/// Engine plus the text expected in the current composition.
 #[derive(Debug, Clone)]
 pub struct Session {
     processor: Processor,
     text: String,
+    tail: String,
 }
 
-fn is_modifier(key: KeyCode) -> bool {
-    matches!(
-        key,
-        KEY_SHIFT
-            | KEY_CONTROL
-            | KEY_ALT
-            | KEY_LEFT_SHIFT
-            | KEY_RIGHT_SHIFT
-            | KEY_LEFT_CONTROL
-            | KEY_RIGHT_CONTROL
-            | KEY_LEFT_ALT
-            | KEY_RIGHT_ALT
-            | KEY_LEFT_META
-            | KEY_RIGHT_META
-            | KEY_CAPS_LOCK
-    )
-}
-
-/// Keys that extend a word; every other key ends (commits) it.
 fn is_word_key(key: KeyCode, shift: bool) -> bool {
-    is_letter(key) || (!shift && (is_number(key) || matches!(key, KEY_LEFT_BRACKET | KEY_RIGHT_BRACKET)))
+    is_letter(key)
+        || (!shift && (is_number(key) || matches!(key, KEY_LEFT_BRACKET | KEY_RIGHT_BRACKET)))
 }
 
 fn typed_char(input: KeyInput, shift: bool) -> Option<char> {
@@ -90,154 +55,173 @@ fn typed_char(input: KeyInput, shift: bool) -> Option<char> {
 }
 
 impl Session {
-    /// Creates a session with the given configuration and macros.
     pub fn new(config: Config, macros: MacroTable) -> Self {
         let mut processor = Processor::new(config);
         processor.set_macros(macros);
         Self {
             processor,
             text: String::new(),
+            tail: String::new(),
         }
     }
 
-    /// Current configuration.
     pub fn config(&self) -> &Config {
         self.processor.config()
     }
 
-    /// Replaces configuration and macros, dropping the current word.
     pub fn reload(&mut self, config: Config, macros: MacroTable) {
         self.processor.set_macros(macros);
         self.processor.set_config(config);
         self.text.clear();
+        self.tail.clear();
     }
 
-    /// Forgets the current word without touching the document (the
-    /// application ended the composition or the focus moved).
+    /// Discard context and any key state that might have been released elsewhere.
     pub fn reset(&mut self) {
-        self.processor.reset();
-        self.text.clear();
+        self.clear_context();
+        self.processor.reset_all();
     }
 
-    /// `true` while a word is being composed.
+    fn clear_context(&mut self) {
+        self.processor.handle_mouse_click();
+        self.text.clear();
+        self.tail.clear();
+    }
+
     pub fn is_composing(&self) -> bool {
         !self.text.is_empty()
     }
 
-    /// Commits the current composition and resets the engine for a handoff to
-    /// another input path.
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub(crate) fn sync_modifiers(&mut self, modifiers: Modifiers) {
+        self.processor.sync_modifiers(modifiers);
+    }
+
     pub fn finish(&mut self) -> Option<Update> {
-        let text = std::mem::take(&mut self.text);
+        let had_text = self.is_composing();
+        self.clear_context();
         self.processor.reset();
-        (!text.is_empty()).then_some(Update {
-            delete_before: 0,
-            text,
-            end: true,
-        })
+        had_text.then_some(Update::Commit)
     }
 
-    /// Processes a key event.
+    fn commit_word(&mut self) -> Option<Update> {
+        let had_text = self.is_composing();
+        let text = std::mem::take(&mut self.text);
+        self.remember(&text);
+        had_text.then_some(Update::Commit)
+    }
+
+    fn remember(&mut self, text: &str) {
+        self.tail.push_str(text);
+        let keep = self
+            .tail
+            .ceil_char_boundary(self.tail.len().saturating_sub(TAIL_BYTES));
+        self.tail.drain(..keep);
+    }
+
     pub fn key(&mut self, input: KeyInput) -> KeyResult {
-        let mut result = self.process(input);
-        let Some(update) = result.update.as_mut() else {
-            return result;
-        };
-        // The application only calls back for keys that were eaten, so a key
-        // that must reach the application after a document update is either
-        // completed here (typed characters) or sent again afterwards.
-        if !result.eaten {
-            let modifiers = self.processor.modifiers();
-            let shift = modifiers.contains(Modifiers::SHIFT);
-            let shortcut = modifiers.contains(Modifiers::CONTROL)
-                || modifiers.contains(Modifiers::ALT)
-                || modifiers.contains(Modifiers::META);
-            let character = (input.down && !shortcut && input.key != KEY_DELETE)
-                .then(|| typed_char(input, shift))
-                .flatten();
-            if is_modifier(input.key) || !input.down {
-                result.eaten = true;
-            } else if let Some(c) = character
-                && update.end
-            {
-                update.text.push(c);
-                result.eaten = true;
-            } else {
-                result.replay = true;
-                result.eaten = true;
-            }
-        }
-        result
-    }
-
-    fn process(&mut self, input: KeyInput) -> KeyResult {
         let key = input.key;
-        let output = self.processor.handle_key(input);
+        let output = self.processor.handle_key_without_browser_workaround(input);
         let mut result = KeyResult {
             eaten: output.consumed,
             language_changed: output.language_changed,
             beep: output.beep,
             ..KeyResult::default()
         };
-        if output.language_changed.is_some() && !self.text.is_empty() {
-            // The word restarts in the other language: commit what is typed.
-            result.update = Some(Update {
-                delete_before: 0,
-                text: std::mem::take(&mut self.text),
-                end: true,
-            });
+        if output.language_changed.is_some() {
+            result.update = self.finish();
+            return result;
         }
-        if !input.down || is_modifier(key) {
+        if !input.down
+            || Modifiers::from_key(key).is_some()
+            || matches!(key, KEY_CAPS_LOCK | KEY_NUM_LOCK | KEY_SCROLL_LOCK)
+        {
             return result;
         }
 
         let modifiers = self.processor.modifiers();
-        let shift = modifiers.contains(Modifiers::SHIFT);
-        let shortcut = modifiers.contains(Modifiers::CONTROL)
+        if modifiers.contains(Modifiers::CONTROL)
             || modifiers.contains(Modifiers::ALT)
-            || modifiers.contains(Modifiers::META);
-        let was_composing = !self.text.is_empty();
-        if !self.processor.config().vietnamese && output.ops.is_empty() && !was_composing {
+            || modifiers.contains(Modifiers::META)
+        {
+            // A shortcut belongs to the application, not to the document edit.
+            result.eaten = false;
+            result.update = self.finish();
             return result;
         }
 
-        let before = self.text.clone();
-        let mut delete_before = 0;
-        for op in &output.ops {
-            match *op {
+        let character = typed_char(input, modifiers.contains(Modifiers::SHIFT));
+        let config = self.processor.config();
+        let word_key = if config.vietnamese {
+            is_word_key(key, modifiers.contains(Modifiers::SHIFT))
+        } else {
+            config.use_macro
+                && config.use_macro_in_english_mode
+                && !self.processor.macros().is_empty()
+                && key != KEY_SPACE
+                && character.is_some()
+        };
+
+        let mut text = self.text.clone();
+        let mut preceding = Vec::new();
+        for op in output.ops {
+            match op {
                 OutputOp::Backspace => {
-                    if self.text.pop().is_none() {
-                        delete_before += 1;
+                    if text.pop().is_some() {
+                        continue;
                     }
+                    let Some(c) = self.tail.pop() else {
+                        // The engine wants more context than we can verify.
+                        result.eaten = false;
+                        result.update = self.finish();
+                        return result;
+                    };
+                    preceding.push(c);
                 }
-                OutputOp::Char(c) => self.text.push(c),
-                OutputOp::Key(KEY_ENTER | KEY_TAB) => result.replay = true,
-                OutputOp::Key(_) => {}
+                OutputOp::Char(c) => text.push(c),
+                // Enter, Tab, and other non-text keys retain their native action.
+                OutputOp::Key(_) => result.eaten = false,
             }
         }
 
-        let word_key = !shortcut && is_word_key(key, shift);
-        if !output.consumed && !shortcut {
+        if !output.consumed {
             if key == KEY_DELETE {
-                result.eaten = self.text.pop().is_some();
-            } else if word_key && let Some(c) = typed_char(input, shift) {
-                self.text.push(c);
+                result.eaten = text.pop().is_some();
+            } else if word_key && let Some(c) = character {
+                text.push(c);
                 result.eaten = true;
             }
         }
 
-        let ends = (!word_key && key != KEY_DELETE) || self.text.is_empty();
-        let changed = delete_before > 0 || self.text != before;
-        if changed || (ends && was_composing) {
-            let text = if ends {
-                std::mem::take(&mut self.text)
+        let end = (!word_key && key != KEY_DELETE) || text.is_empty();
+        if text != self.text || !preceding.is_empty() {
+            if end {
+                self.text.clear();
+                self.remember(&text);
             } else {
-                self.text.clone()
-            };
-            result.update = Some(Update {
-                delete_before,
+                self.text.clone_from(&text);
+            }
+            result.update = Some(Update::Replace {
+                preceding: preceding.into_iter().rev().collect(),
                 text,
-                end: ends,
+                end,
             });
+        } else if end {
+            result.update = self.commit_word();
+        }
+        if end && !result.eaten {
+            // These are predictions, not permission to change the document.
+            // The edit session must verify any prefix it plans to replace.
+            if key == KEY_DELETE {
+                self.tail.pop();
+            } else if let Some(c) = character {
+                self.remember(c.encode_utf8(&mut [0; 4]));
+            } else {
+                self.tail.clear();
+            }
         }
         result
     }
@@ -248,7 +232,6 @@ mod tests {
     use super::*;
     use rustkey_engine::keys::*;
 
-    /// Minimal model of a document with a composition.
     #[derive(Default)]
     struct Document {
         committed: String,
@@ -260,22 +243,27 @@ mod tests {
             format!("{}{}", self.committed, self.composition)
         }
 
-        fn apply(&mut self, update: &Update) {
-            if update.delete_before > 0 {
-                let kept = self.committed.chars().count().saturating_sub(update.delete_before);
-                self.committed = self.committed.chars().take(kept).collect();
-            }
-            self.composition = update.text.clone();
-            if update.end {
-                let text = std::mem::take(&mut self.composition);
-                self.committed.push_str(&text);
-            }
-        }
-
-        fn press(&mut self, session: &mut Session, key: KeyCode) {
+        fn press(&mut self, session: &mut Session, key: KeyCode) -> KeyResult {
             let result = session.key(KeyInput::down(key));
-            if let Some(update) = &result.update {
-                self.apply(update);
+            match &result.update {
+                Some(Update::Commit) => self
+                    .committed
+                    .push_str(&std::mem::take(&mut self.composition)),
+                Some(Update::Replace {
+                    preceding,
+                    text,
+                    end,
+                }) => {
+                    assert!(self.committed.ends_with(preceding));
+                    self.committed
+                        .truncate(self.committed.len() - preceding.len());
+                    self.composition.clone_from(text);
+                    if *end {
+                        self.committed
+                            .push_str(&std::mem::take(&mut self.composition));
+                    }
+                }
+                None => {}
             }
             if !result.eaten {
                 match key {
@@ -286,15 +274,8 @@ mod tests {
                 }
             }
             session.key(KeyInput::up(key));
+            result
         }
-    }
-
-    fn type_keys(session: &mut Session, keys: &[KeyCode]) -> Document {
-        let mut document = Document::default();
-        for &key in keys {
-            document.press(session, key);
-        }
-        document
     }
 
     fn vietnamese() -> Session {
@@ -302,56 +283,52 @@ mod tests {
     }
 
     #[test]
-    fn telex_word_stays_in_the_composition() {
+    fn telex_word_stays_in_the_composition_until_space() {
         let mut session = vietnamese();
-        let document = type_keys(&mut session, &[KEY_V, KEY_I, KEY_E, KEY_E, KEY_T, KEY_J]);
-        assert_eq!(document.composition, "việt");
-        assert_eq!(document.committed, "");
-    }
-
-    #[test]
-    fn space_commits_the_word_and_passes_through() {
-        let mut session = vietnamese();
-        let document = type_keys(&mut session, &[KEY_V, KEY_I, KEY_E, KEY_E, KEY_T, KEY_J, KEY_SPACE]);
-        assert_eq!(document.text(), "việt ");
-        assert_eq!(document.composition, "");
-    }
-
-    #[test]
-    fn backspace_edits_the_composition() {
-        let mut session = vietnamese();
-        let document = type_keys(&mut session, &[KEY_T, KEY_O, KEY_A, KEY_DELETE]);
-        assert_eq!(document.composition, "to");
-    }
-
-    #[test]
-    fn enter_commits_the_word_and_is_sent_again() {
-        let mut session = vietnamese();
-        for key in [KEY_T, KEY_O, KEY_A] {
-            session.key(KeyInput::down(key));
+        let mut document = Document::default();
+        for key in [KEY_V, KEY_I, KEY_E, KEY_E, KEY_T, KEY_J] {
+            document.press(&mut session, key);
         }
-        let result = session.key(KeyInput::down(KEY_ENTER));
-        assert!(result.eaten && result.replay);
-        assert_eq!(
-            result.update,
-            Some(Update {
-                delete_before: 0,
-                text: "toa".into(),
-                end: true
-            })
-        );
+        assert_eq!(document.composition, "việt");
+
+        let space = document.press(&mut session, KEY_SPACE);
+        assert_eq!(space.update, Some(Update::Commit));
+        assert!(!space.eaten);
+        assert_eq!(document.text(), "việt ");
     }
 
     #[test]
-    fn backspace_without_composition_is_left_to_the_application() {
+    fn non_text_keys_commit_before_the_original_event_reaches_the_app() {
+        for key in [KEY_ENTER, KEY_TAB, KEY_LEFT, KEY_HOME, KEY_FORWARD_DELETE] {
+            let mut session = vietnamese();
+            session.key(KeyInput::down(KEY_V));
+
+            let result = session.key(KeyInput::down(key));
+
+            assert_eq!(result.update, Some(Update::Commit));
+            assert!(!result.eaten);
+        }
+    }
+
+    #[test]
+    fn backspace_clears_the_last_character_without_deleting_committed_text() {
         let mut session = vietnamese();
-        let result = session.key(KeyInput::down(KEY_DELETE));
-        assert!(!result.eaten);
-        assert_eq!(result.update, None);
+        let mut document = Document {
+            committed: "prefix ".into(),
+            ..Document::default()
+        };
+        document.press(&mut session, KEY_V);
+        let backspace = document.press(&mut session, KEY_DELETE);
+        assert!(backspace.eaten);
+        assert_eq!(document.text(), "prefix ");
+        assert!(!session.is_composing());
+
+        assert!(!document.press(&mut session, KEY_DELETE).eaten);
+        assert_eq!(document.text(), "prefix");
     }
 
     #[test]
-    fn english_mode_passes_letters_through() {
+    fn english_mode_without_macros_leaves_letters_to_the_app() {
         let mut session = Session::new(
             Config {
                 vietnamese: false,
@@ -359,23 +336,14 @@ mod tests {
             },
             MacroTable::default(),
         );
-        let result = session.key(KeyInput::down(KEY_A));
-        assert!(!result.eaten);
-        assert_eq!(result.update, None);
+        assert_eq!(session.key(KeyInput::down(KEY_A)), KeyResult::default());
     }
 
     #[test]
-    fn shift_makes_the_first_letter_upper_case() {
-        let mut session = vietnamese();
-        session.key(KeyInput::down(KEY_LEFT_SHIFT));
-        let result = session.key(KeyInput::down(KEY_V));
-        assert_eq!(result.update.map(|update| update.text), Some("V".to_string()));
-    }
-
-    #[test]
-    fn macro_in_english_mode_deletes_text_outside_the_composition() {
+    fn macro_in_english_mode_replaces_only_the_composition()
+    -> Result<(), rustkey_engine::MacroError> {
         let mut macros = MacroTable::default();
-        assert!(macros.add("vn", "Việt Nam").is_ok());
+        macros.add("vn", "Việt Nam")?;
         let mut session = Session::new(
             Config {
                 vietnamese: false,
@@ -383,18 +351,22 @@ mod tests {
             },
             macros,
         );
-        let mut document = Document::default();
-        for key in [KEY_V, KEY_N] {
+        let mut document = Document {
+            committed: "prefix ".into(),
+            ..Document::default()
+        };
+        for key in [KEY_V, KEY_N, KEY_SPACE] {
             document.press(&mut session, key);
         }
-        document.press(&mut session, KEY_SPACE);
-        assert_eq!(document.text(), "Việt Nam ");
+        assert_eq!(document.text(), "prefix Việt Nam ");
+        Ok(())
     }
 
     #[test]
-    fn enter_that_expands_a_macro_is_replayed_without_a_newline() {
+    fn enter_expands_a_macro_without_synthesizing_a_newline()
+    -> Result<(), rustkey_engine::MacroError> {
         let mut macros = MacroTable::default();
-        assert!(macros.add("vn", "Việt Nam").is_ok());
+        macros.add("vn", "Việt Nam")?;
         let mut session = Session::new(Config::default(), macros);
         for key in [KEY_V, KEY_N] {
             session.key(KeyInput::down(key));
@@ -403,36 +375,79 @@ mod tests {
         let result = session.key(KeyInput::down(KEY_ENTER));
 
         assert_eq!(
-            result,
-            KeyResult {
-                eaten: true,
-                update: Some(Update {
-                    delete_before: 0,
-                    text: "Việt Nam".into(),
-                    end: true,
-                }),
-                replay: true,
-                replay_to_hook: false,
-                language_changed: None,
-
-                beep: false,
-            }
+            result.update,
+            Some(Update::Replace {
+                preceding: String::new(),
+                text: "Việt Nam".into(),
+                end: true
+            })
         );
+        assert!(!result.eaten);
+        Ok(())
     }
 
     #[test]
-    fn finish_commits_text_and_clears_the_composition() {
+    fn a_missed_modifier_release_does_not_leave_shift_stuck() {
         let mut session = vietnamese();
+        session.key(KeyInput::down(KEY_LEFT_SHIFT));
+        session.sync_modifiers(Modifiers::NONE);
         session.key(KeyInput::down(KEY_V));
+        assert_eq!(session.text(), "v");
+    }
 
-        assert_eq!(
-            session.finish(),
-            Some(Update {
-                delete_before: 0,
-                text: "v".into(),
-                end: true,
-            })
+    #[test]
+    fn a_shortcut_held_across_focus_changes_is_not_typed_as_text() {
+        let mut session = vietnamese();
+        session.sync_modifiers(Modifiers::CONTROL);
+        assert_eq!(session.key(KeyInput::down(KEY_V)), KeyResult::default());
+    }
+
+    #[test]
+    fn hook_workaround_does_not_insert_invisible_text_in_composition() {
+        let mut session = Session::new(
+            Config {
+                fix_recommend_browser: true,
+                ..Config::default()
+            },
+            MacroTable::default(),
         );
-        assert!(!session.is_composing());
+        let mut document = Document::default();
+        for key in [KEY_V, KEY_I, KEY_E, KEY_E, KEY_T, KEY_J] {
+            document.press(&mut session, key);
+        }
+        assert_eq!(document.text(), "việt");
+    }
+
+    #[test]
+    fn accent_after_deleting_a_boundary_reopens_the_previous_word() {
+        for boundary in [KEY_SPACE, KEY_COMMA] {
+            let mut session = vietnamese();
+            let mut document = Document::default();
+            for key in [
+                KEY_V, KEY_I, KEY_E, KEY_E, KEY_T, boundary, KEY_DELETE, KEY_J,
+            ] {
+                document.press(&mut session, key);
+            }
+            assert_eq!(document.text(), "việt");
+        }
+    }
+
+    #[test]
+    fn vietnamese_macro_can_include_preceding_punctuation() -> Result<(), rustkey_engine::MacroError>
+    {
+        let mut macros = MacroTable::default();
+        macros.add(":vn", "Việt Nam")?;
+        let mut session = Session::new(Config::default(), macros);
+        let mut document = Document::default();
+        session.key(KeyInput::down(KEY_LEFT_SHIFT));
+        let colon = session.key(KeyInput::down(KEY_SEMICOLON));
+        assert!(!colon.eaten);
+        document.committed.push(':');
+        session.key(KeyInput::up(KEY_LEFT_SHIFT));
+        for key in [KEY_V, KEY_N, KEY_SPACE] {
+            document.press(&mut session, key);
+        }
+        assert_eq!(document.text(), "Việt Nam ");
+        Ok(())
     }
 }

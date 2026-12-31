@@ -13,19 +13,20 @@ use std::ptr::{null, null_mut};
 
 use anyhow::{Context, Result, bail};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, FreeLibrary,
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, FreeLibrary, HWND,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::Threading::OpenEventW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
 use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, IDYES, MB_DEFBUTTON2, MB_ICONERROR,
+    GUITHREADINFO, GetGUIThreadInfo, GetWindowThreadProcessId, IDYES, MB_DEFBUTTON2, MB_ICONERROR,
     MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_SETFOREGROUND, MB_YESNO, MESSAGEBOX_STYLE,
     MessageBoxW, SW_HIDE,
 };
 
-use crate::win::{InstanceGuard, log, wide};
+use crate::win::{InstanceGuard, log, wide, window_class};
 
 /// Command line switch that installs the text service.
 pub const INSTALL_ARG: &str = "--install-ime";
@@ -39,22 +40,67 @@ const SYNCHRONIZE: u32 = 0x0010_0000;
 const TITLE: &str = "RustKey";
 const UPDATE_PROMPT_MUTEX: &str = "Local\\RustKey.ImeUpdatePrompt";
 
-/// Whether the foreground application thread hosts the active text service.
-pub fn active_in_foreground() -> bool {
-    foreground_thread().is_some_and(|(pid, thread)| active_on_thread(pid, thread))
+pub fn is_console_window(hwnd: HWND) -> bool {
+    is_console_window_class(&window_class(hwnd))
 }
 
-/// Whether that thread owns a TSF composition that must be ended before a
-/// switch from IME mode to the keyboard hook.
-pub fn composition_in_foreground() -> bool {
-    foreground_thread().is_some_and(|(pid, thread)| thread_has_marker(pid, thread, "Composing"))
+fn is_console_window_class(class: &str) -> bool {
+    matches!(class, "CASCADIA_HOSTING_WINDOW_CLASS" | "ConsoleWindowClass")
 }
 
-fn foreground_thread() -> Option<(u32, u32)> {
-    let mut pid = 0;
-    // SAFETY: `pid` is a valid out pointer; a null window yields thread 0.
-    let thread = unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
-    (pid != 0 && thread != 0).then_some((pid, thread))
+/// Keyboard focus may be on a child hosted by a different UI thread or process.
+pub struct KeyboardTarget {
+    pub window: HWND,
+    pid: u32,
+    thread: u32,
+}
+
+impl KeyboardTarget {
+    pub fn from_foreground(foreground: HWND) -> Option<Self> {
+        let mut pid = 0;
+        // SAFETY: output pointers are valid and GUITHREADINFO is sized for the call.
+        unsafe {
+            let thread = GetWindowThreadProcessId(foreground, &mut pid);
+            if thread == 0 {
+                return None;
+            }
+            let mut info = GUITHREADINFO {
+                cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+                ..GUITHREADINFO::default()
+            };
+            if GetGUIThreadInfo(thread, &mut info) != 0
+                && !info.hwndFocus.is_null()
+                && info.hwndFocus != foreground
+            {
+                let mut focus_pid = 0;
+                let focus_thread = GetWindowThreadProcessId(info.hwndFocus, &mut focus_pid);
+                if focus_thread != 0 {
+                    return Some(Self {
+                        window: info.hwndFocus,
+                        pid: focus_pid,
+                        thread: focus_thread,
+                    });
+                }
+            }
+            Some(Self { window: foreground, pid, thread })
+        }
+    }
+
+    pub fn has_active_ime(&self) -> bool {
+        active_on_thread(self.pid, self.thread)
+    }
+
+    pub fn has_composition(&self) -> bool {
+        thread_has_marker(self.pid, self.thread, "Composing")
+    }
+
+    /// Leave other languages' layouts and IMEs to Windows.
+    pub fn uses_foreign_layout(&self) -> bool {
+        const LANG_ENGLISH: u16 = 0x09;
+        // SAFETY: GetKeyboardLayout has no memory safety requirements.
+        let layout = unsafe { GetKeyboardLayout(self.thread) };
+        !layout.is_null() && (layout as usize as u16) & 0x3FF != LANG_ENGLISH
+    }
 }
 
 fn active_on_thread(pid: u32, thread: u32) -> bool {
@@ -77,23 +123,6 @@ fn marker_exists(name: &str) -> bool {
     // SAFETY: `event` was returned by OpenEventW and is closed once.
     unsafe { CloseHandle(event) };
     true
-}
-
-/// Whether the foreground window uses a keyboard layout/IME of a language
-/// other than English (e.g. Japanese, Chinese, Korean). The hook must not
-/// interfere with those input methods.
-pub fn foreign_layout_in_foreground() -> bool {
-    const LANG_ENGLISH: u16 = 0x09;
-    // SAFETY: a null window yields thread id 0, which selects the calling thread.
-    let (thread, hkl) = unsafe {
-        let thread = GetWindowThreadProcessId(GetForegroundWindow(), null_mut());
-        (thread, windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout(thread))
-    };
-    if thread == 0 {
-        return false;
-    }
-    let language = (hkl as usize & 0xFFFF) as u16;
-    language & 0x3FF != LANG_ENGLISH
 }
 
 /// Whether the text service is registered with Windows.
@@ -388,6 +417,13 @@ fn message_box(text: &str, flags: MESSAGEBOX_STYLE) -> io::Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_windows_terminal_and_classic_console_windows() {
+        assert!(is_console_window_class("CASCADIA_HOSTING_WINDOW_CLASS"));
+        assert!(is_console_window_class("ConsoleWindowClass"));
+        assert!(!is_console_window_class("Chrome_WidgetWin_1"));
+    }
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::Threading::{
         CreateEventW, GetCurrentProcessId, GetCurrentThreadId,

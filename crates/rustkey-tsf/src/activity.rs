@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
-use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, GetCurrentThreadId};
 use windows::core::PCWSTR;
 
@@ -39,70 +38,68 @@ fn event_name(process: u32, thread: u32, kind: MarkerKind) -> String {
     format!("Local\\RustKey.Ime.{process}.{thread}.{suffix}\0")
 }
 
-/// Whether this process is the Remote Desktop client that shows WSLg and
-/// RemoteApp windows. The text service stays out of it: the keyboard hook of
-/// the tray process types there (by pasting), so both would type twice.
-pub fn is_remote_host() -> bool {
-    static REMOTE: OnceLock<bool> = OnceLock::new();
-    *REMOTE.get_or_init(|| {
-        let mut buffer = [0u16; 520];
-        // SAFETY: the buffer length is bounded by the slice.
-        let len = unsafe { GetModuleFileNameW(None, &mut buffer) } as usize;
-        let path = String::from_utf16_lossy(&buffer[..len.min(buffer.len())]);
-        path.rsplit(['\\', '/'])
-            .next()
-            .is_some_and(|name| name.eq_ignore_ascii_case("msrdc.exe"))
+/// Hosts that should type through the tray hook instead of editing a TSF range.
+pub fn is_hook_only_host() -> bool {
+    static HOOK_ONLY: OnceLock<bool> = OnceLock::new();
+    *HOOK_ONLY.get_or_init(|| {
+        std::env::current_exe().ok().is_some_and(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(hook_only_executable)
+        })
     })
 }
 
-/// A thread activated the text service. Returns the thread id used to balance
-/// this activation during deactivation.
-pub fn enter() -> Option<u32> {
-    if is_remote_host() {
-        return None;
+fn hook_only_executable(name: &str) -> bool {
+    [
+        "msrdc.exe", // WSLg / RemoteApp
+        "WindowsTerminal.exe",
+        "OpenConsole.exe",
+        "conhost.exe",
+    ]
+    .iter()
+    .any(|host| name.eq_ignore_ascii_case(host))
+}
+
+/// Owns the tray marker for a focused key sink or a live composition.
+pub struct ThreadMarker(MarkerKey);
+
+impl ThreadMarker {
+    pub fn focused() -> Option<Self> {
+        Self::open(MarkerKind::Active)
     }
-    // SAFETY: GetCurrentThreadId has no preconditions.
-    let thread = unsafe { GetCurrentThreadId() };
-    enter_marker(MarkerKey {
-        thread,
-        kind: MarkerKind::Active,
-    });
-    Some(thread)
+
+    pub fn composing() -> Option<Self> {
+        Self::open(MarkerKind::Composing)
+    }
+
+    fn open(kind: MarkerKind) -> Option<Self> {
+        if is_hook_only_host() {
+            return None;
+        }
+        // SAFETY: GetCurrentThreadId has no preconditions.
+        let thread = unsafe { GetCurrentThreadId() };
+        let key = MarkerKey { thread, kind };
+        enter_marker(key)?;
+        Some(Self(key))
+    }
 }
 
-/// The activated thread is leaving the text service.
-pub fn leave(thread: u32) {
-    leave_marker(MarkerKey {
-        thread,
-        kind: MarkerKind::Active,
-    });
-}
-
-/// A composition became live on `thread`.
-pub fn enter_composition(thread: u32) {
-    enter_marker(MarkerKey {
-        thread,
-        kind: MarkerKind::Composing,
-    });
-}
-
-/// The composition no longer requires keys to pass through to TSF.
-pub fn leave_composition(thread: u32) {
-    leave_marker(MarkerKey {
-        thread,
-        kind: MarkerKind::Composing,
-    });
+impl Drop for ThreadMarker {
+    fn drop(&mut self) {
+        leave_marker(self.0);
+    }
 }
 
 fn markers() -> &'static Mutex<HashMap<MarkerKey, Marker>> {
     MARKERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn enter_marker(key: MarkerKey) {
-    let Ok(mut markers) = markers().lock() else { return };
+fn enter_marker(key: MarkerKey) -> Option<()> {
+    let mut markers = markers().lock().ok()?;
     if let Some(marker) = markers.get_mut(&key) {
         marker.users = marker.users.saturating_add(1);
-        return;
+        return Some(());
     }
     // SAFETY: GetCurrentProcessId has no preconditions.
     let process = unsafe { GetCurrentProcessId() };
@@ -110,9 +107,7 @@ fn enter_marker(key: MarkerKey) {
         .encode_utf16()
         .collect::<Vec<_>>();
     // SAFETY: `name` is a null terminated UTF-16 string.
-    let Ok(handle) = (unsafe { CreateEventW(None, true, false, PCWSTR(name.as_ptr())) }) else {
-        return;
-    };
+    let handle = unsafe { CreateEventW(None, true, false, PCWSTR(name.as_ptr())) }.ok()?;
     markers.insert(
         key,
         Marker {
@@ -120,10 +115,13 @@ fn enter_marker(key: MarkerKey) {
             handle: handle.0 as isize,
         },
     );
+    Some(())
 }
 
 fn leave_marker(key: MarkerKey) {
-    let Ok(mut markers) = markers().lock() else { return };
+    let Ok(mut markers) = markers().lock() else {
+        return;
+    };
     let remove = if let Some(marker) = markers.get_mut(&key) {
         marker.users = marker.users.saturating_sub(1);
         marker.users == 0
@@ -131,7 +129,9 @@ fn leave_marker(key: MarkerKey) {
         false
     };
     if remove {
-        let Some(marker) = markers.remove(&key) else { return };
+        let Some(marker) = markers.remove(&key) else {
+            return;
+        };
         // SAFETY: the handle was returned by CreateEventW and is closed once.
         unsafe {
             let _ = CloseHandle(HANDLE(marker.handle as *mut _));
@@ -142,6 +142,21 @@ fn leave_marker(key: MarkerKey) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_and_remote_hosts_are_hook_only_but_editors_are_not() {
+        for name in [
+            "WINDOWSTERMINAL.EXE",
+            "OpenConsole.exe",
+            "conhost.exe",
+            "msrdc.exe",
+        ] {
+            assert!(hook_only_executable(name), "{name}");
+        }
+        for name in ["Code.exe", "notepad.exe", "WindowsTerminalHelper.exe"] {
+            assert!(!hook_only_executable(name), "{name}");
+        }
+    }
 
     #[test]
     fn marker_names_include_the_ui_thread() {

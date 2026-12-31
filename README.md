@@ -75,13 +75,23 @@ cargo test --workspace
 1. Đặt `rustkey_tsf.dll` cạnh `rustkey.exe`.
 2. Chuột phải biểu tượng khay → **Install RustKey IME…** (hoặc
    `rustkey.exe --install-ime`), cần quyền Administrator.
-3. Chọn bàn phím **RustKey** trên thanh ngôn ngữ (`Win + Space`). Gỡ bằng
+3. Chọn bàn phím **RustKey** dưới **English (US)** trên thanh ngôn ngữ
+   (`Win + Space`). Gỡ bằng
    **Uninstall RustKey IME…** hoặc `rustkey.exe --uninstall-ime`.
 
 Khi khởi động ở chế độ IME hoặc khi bật lại chế độ này, RustKey kiểm tra DLL đã
 cài. Nếu DLL bị thiếu hoặc khác DLL đi kèm, RustKey hỏi trước khi cập nhật.
 Sau khi cập nhật IME, hãy đóng hẳn rồi mở lại các ứng dụng đang dùng IME để
 nạp DLL mới.
+
+RustKey tự dùng Hook trong Windows Terminal và cửa sổ console Windows (CMD,
+PowerShell mở riêng), cũng như WSLg/RemoteApp. Việc này không đổi chế độ gõ
+của các ứng dụng khác. RustKey không chèn ký tự đệm của tùy chọn tương thích
+trình duyệt trong console. Terminal tích hợp trong VS Code không thuộc quy tắc này.
+
+Enter, Tab, phím điều hướng và phím tắt vẫn được chuyển nguyên gốc cho ứng
+dụng sau khi IME chốt từ. Nếu ứng dụng từ chối thao tác sửa văn bản của TSF
+trước khi ghi được chữ, ứng dụng vẫn nhận phím gốc.
 
 Chi tiết và các hạn chế xem [README.en.md](README.en.md).
 

@@ -67,9 +67,10 @@ pub fn load_macros() -> MacroTable {
     table
 }
 
-/// Last modification time of `settings.json`.
-pub fn settings_modified() -> Option<SystemTime> {
-    fs::metadata(settings_path()?).ok()?.modified().ok()
+/// Modification times of the settings and macro files, respectively.
+pub fn revision() -> [Option<SystemTime>; 2] {
+    [settings_path(), data_dir().map(|dir| dir.join(MACROS_FILE))]
+        .map(|path| fs::metadata(path?).ok()?.modified().ok())
 }
 
 fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
