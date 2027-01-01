@@ -30,13 +30,17 @@ pub struct SettingsFile {
     pub config: Config,
     typing_mode: TypingMode,
     excluded_apps: BTreeMap<String, String>,
+    ime_excluded_apps: BTreeMap<String, String>,
 }
 
 impl SettingsFile {
     /// Whether TSF should process keys in this executable.
     pub fn ime_enabled_for(&self, executable: Option<&str>) -> bool {
         self.typing_mode == TypingMode::Ime
-            && !executable.is_some_and(|path| self.excluded_apps.contains_key(path))
+            && !executable.is_some_and(|path| {
+                let path = path.to_lowercase();
+                self.excluded_apps.contains_key(&path) || self.ime_excluded_apps.contains_key(&path)
+            })
     }
 }
 
@@ -123,9 +127,13 @@ mod tests {
     #[test]
     fn ime_excludes_only_the_configured_executable_path() -> serde_json::Result<()> {
         let file: SettingsFile = serde_json::from_str(
-            r#"{"excluded_apps":{"c:\\tools\\editor.exe":"Editor"}}"#,
+            r#"{
+                "excluded_apps":{"c:\\tools\\editor.exe":"Editor"},
+                "ime_excluded_apps":{"c:\\tools\\terminal.exe":"Terminal"}
+            }"#,
         )?;
         assert!(!file.ime_enabled_for(Some(r"c:\tools\editor.exe")));
+        assert!(!file.ime_enabled_for(Some(r"C:\Tools\Terminal.EXE")));
         assert!(file.ime_enabled_for(Some(r"d:\tools\editor.exe")));
         Ok(())
     }

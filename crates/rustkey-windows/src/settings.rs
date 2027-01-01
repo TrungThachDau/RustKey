@@ -119,6 +119,8 @@ pub struct Settings {
     pub apps: BTreeMap<String, AppMemory>,
     /// Exclusions keyed by the full executable path in lower case.
     pub excluded_apps: BTreeMap<String, String>,
+    /// Apps that must use the keyboard hook instead of the text service.
+    pub ime_excluded_apps: BTreeMap<String, String>,
 }
 
 /// `%APPDATA%\RustKey`.
@@ -155,6 +157,11 @@ fn write_atomic(path: &Path, contents: &str) -> Result<()> {
 impl Settings {
     pub fn excludes_app(&self, executable: &str) -> bool {
         self.excluded_apps.contains_key(&executable.to_lowercase())
+    }
+
+    pub fn excludes_ime(&self, executable: &str) -> bool {
+        self.ime_excluded_apps
+            .contains_key(&executable.to_lowercase())
     }
 
     /// Loads the settings, falling back to defaults when the file is missing
@@ -220,6 +227,7 @@ mod tests {
         assert!(parsed.config.check_spelling);
         assert!(parsed.apps.is_empty());
         assert!(parsed.excluded_apps.is_empty());
+        assert!(parsed.ime_excluded_apps.is_empty());
         assert_eq!(parsed.clipboard, ClipboardSettings::default());
         Ok(())
     }
@@ -227,10 +235,15 @@ mod tests {
     #[test]
     fn exclusion_matches_full_path_regardless_of_case() -> Result<()> {
         let settings: Settings = serde_json::from_str(
-            r#"{"excluded_apps":{"c:\\tools\\editor.exe":"Editor"}}"#,
+            r#"{
+                "excluded_apps":{"c:\\tools\\editor.exe":"Editor"},
+                "ime_excluded_apps":{"c:\\tools\\terminal.exe":"Terminal"}
+            }"#,
         )?;
         assert!(settings.excludes_app(r"C:\Tools\Editor.EXE"));
         assert!(!settings.excludes_app(r"D:\Tools\Editor.EXE"));
+        assert!(settings.excludes_ime(r"C:\Tools\Terminal.EXE"));
+        assert!(!settings.excludes_ime(r"D:\Tools\Terminal.EXE"));
         Ok(())
     }
 

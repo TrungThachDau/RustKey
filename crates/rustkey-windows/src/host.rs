@@ -105,6 +105,7 @@ struct Host {
     /// Foreground window last checked against the exclusions.
     exclusion_window: HWND,
     foreground_excluded: bool,
+    foreground_ime_excluded: bool,
 }
 
 impl Host {
@@ -163,11 +164,15 @@ impl Host {
 
     /// Applies a new configuration, persists it and updates the icon.
     fn apply_config(&mut self, config: Config) {
+        let switched_to_vietnamese = !self.config().vietnamese && config.vietnamese;
         self.processor.set_config(config.clone());
         self.settings.config = config;
         self.remember_app();
         self.save();
         self.refresh_tray();
+        if switched_to_vietnamese {
+            self.activate_ime_for_vietnamese();
+        }
     }
 
     fn update_config(&mut self, change: impl FnOnce(&mut Config)) {
@@ -178,10 +183,15 @@ impl Host {
 
     /// The processor switched language through the hotkey.
     fn language_changed(&mut self) {
+        let switched_to_vietnamese =
+            !self.settings.config.vietnamese && self.config().vietnamese;
         self.settings.config.vietnamese = self.config().vietnamese;
         self.remember_app();
         self.save();
         self.refresh_tray();
+        if switched_to_vietnamese {
+            self.activate_ime_for_vietnamese();
+        }
     }
 
     fn reload(&mut self) {
@@ -190,6 +200,7 @@ impl Host {
         self.settings = Settings::load();
         self.exclusion_window = null_mut();
         self.foreground_excluded = false;
+        self.foreground_ime_excluded = false;
         let config = self.settings.config.clone();
         self.processor.set_macros(load_macros());
         self.processor.set_config(config);
@@ -202,6 +213,12 @@ impl Host {
             self.save();
         }
         self.refresh_tray();
+        if self.config().vietnamese
+            && self.settings.typing_mode == TypingMode::Ime
+            && (!was_vietnamese || was_typing_mode != TypingMode::Ime)
+        {
+            self.activate_ime_for_vietnamese();
+        }
     }
 
     fn on_foreground(&mut self, hwnd: HWND) {
@@ -244,16 +261,47 @@ impl Host {
     }
 
     fn is_excluded(&mut self, hwnd: HWND) -> bool {
+        self.refresh_exclusions(hwnd);
+        self.foreground_excluded
+    }
+
+    fn refresh_exclusions(&mut self, hwnd: HWND) {
         if hwnd != self.exclusion_window {
             self.exclusion_window = hwnd;
-            self.foreground_excluded = !self.settings.excluded_apps.is_empty()
-                && win::window_app_path(hwnd)
-                    .is_some_and(|path| self.settings.excludes_app(&path));
+            let path = win::window_app_path(hwnd);
+            self.foreground_excluded = path
+                .as_deref()
+                .is_some_and(|path| self.settings.excludes_app(path));
+            self.foreground_ime_excluded = path
+                .as_deref()
+                .is_some_and(|path| self.settings.excludes_ime(path));
             if self.foreground_excluded {
                 self.processor.reset_all();
             }
         }
-        self.foreground_excluded
+    }
+
+    fn uses_ime_in_foreground(&mut self) -> bool {
+        // SAFETY: GetForegroundWindow has no memory safety requirements.
+        let hwnd = unsafe { GetForegroundWindow() };
+        self.refresh_exclusions(hwnd);
+        !self.foreground_excluded
+            && !self.foreground_ime_excluded
+            && self.settings.typing_mode == TypingMode::Ime
+            && !win::is_remote_window(hwnd)
+    }
+
+    fn activate_ime_for_vietnamese(&mut self) {
+        if !self.config().vietnamese
+            || !self.uses_ime_in_foreground()
+            || !ime::installed()
+            || ime::active_in_foreground()
+        {
+            return;
+        }
+        if let Err(error) = ime::activate() {
+            win::log(&format!("cannot activate RustKey IME: {error:#}"));
+        }
     }
 
     /// How text typed into the foreground window is pasted, or `None` when it
@@ -343,6 +391,9 @@ impl Host {
                     ime::ensure_installed();
                 }
                 self.save();
+                if self.settings.typing_mode == TypingMode::Ime {
+                    self.activate_ime_for_vietnamese();
+                }
             }
             MenuCommand::Exit => {
                 // SAFETY: destroying our own window ends the message loop.
@@ -384,9 +435,8 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             let caps_lock = unsafe { GetKeyState(i32::from(VK_CAPITAL)) } & 1 != 0;
             let event = KeyInput { key, down, caps_lock };
             let original = input::replay_input(info.vkCode, info.scanCode, info.flags);
-            if with_host(|host| host.settings.typing_mode == TypingMode::Ime) != Some(false)
+            if with_host(Host::uses_ime_in_foreground) == Some(true)
                 && ime::active_in_foreground()
-                && !win::is_remote_window(unsafe { GetForegroundWindow() })
             {
                 // The text service of the foreground thread handles this key.
                 // SAFETY: forwarding the unmodified hook arguments.
@@ -643,6 +693,7 @@ pub fn run(show_settings: bool) -> Result<()> {
         foreground_process: 0,
         exclusion_window: null_mut(),
         foreground_excluded: false,
+        foreground_ime_excluded: false,
     };
     host.refresh_tray();
     host.save();

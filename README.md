@@ -20,7 +20,8 @@ Bộ gõ tiếng Việt viết bằng Rust cho Windows, có giao diện cài đ�
 - **Gõ tắt tiện lợi**: macro, macro tự viết hoa, tự viết hoa đầu câu.
 - **Hai cách gõ**: qua IME thật của Windows (TSF, văn bản đang gõ được sửa trực
   tiếp, không phát lại phím bằng `SendInput`) hoặc qua keyboard hook; ứng dụng
-  nào không dùng IME vẫn gõ bình thường bằng hook.
+  nào không dùng IME vẫn gõ bình thường bằng hook. Khi đang dùng IME và chuyển
+  sang Việt, RustKey tự chọn bàn phím IME của mình trên Windows.
 - **Tương thích ứng dụng Linux qua WSLg/RemoteApp**: chế độ gõ qua clipboard, tự
   khôi phục nội dung clipboard và không để lại trong lịch sử clipboard của Windows.
 - **Thông minh**: nhớ ngôn ngữ riêng cho từng ứng dụng; phím tắt chuyển Việt/Anh
@@ -40,6 +41,8 @@ Bộ gõ tiếng Việt viết bằng Rust cho Windows, có giao diện cài đ�
   ứng dụng đang chạy hoặc lối tắt menu Start, hoặc chọn tệp `.exe`. RustKey bỏ
   qua các phím trong ứng dụng đã chọn, ở cả chế độ hook và IME. Danh sách lưu
   theo đường dẫn tệp thực thi, không chỉ theo tên tệp.
+- Trong **Tuỳ chỉnh → Loại trừ IME theo ứng dụng**, có thể giữ chế độ gõ chung
+  là IME nhưng buộc một số ứng dụng dùng keyboard hook.
 - Gõ qua clipboard cho ứng dụng Linux chạy qua WSLg (và RemoteApp); phím dán
   cấu hình được (Ctrl+V, Ctrl+Shift+V cho terminal, Shift+Insert).
 - Biểu tượng khay hệ thống với menu nhanh; khởi động cùng Windows.

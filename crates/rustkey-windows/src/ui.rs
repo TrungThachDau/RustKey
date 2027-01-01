@@ -152,13 +152,19 @@ impl Page {
 pub enum Target {
     Page(Page),
     Language(bool),
+    TypingMode(bool),
     InputType(usize),
     Flag(Flag),
     Autostart,
-    TypingIme,
     SaveMacro,
     RemoveMacro,
     Reset,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExclusionTarget {
+    All,
+    Ime,
 }
 
 #[derive(Debug, Clone)]
@@ -185,11 +191,11 @@ pub enum Message {
     RemoveMacro,
     ScanApps,
     AppsLoaded(Result<Vec<ExecutableApp>, String>),
-    SelectApp(Option<usize>),
-    AddSelectedApp,
-    BrowseExe,
-    ExePicked(Result<Option<ExecutableApp>, String>),
-    RemoveExcludedApp(String),
+    SelectApp(ExclusionTarget, Option<usize>),
+    AddSelectedApp(ExclusionTarget),
+    BrowseExe(ExclusionTarget),
+    ExePicked(ExclusionTarget, Result<Option<ExecutableApp>, String>),
+    RemoveExcludedApp(ExclusionTarget, String),
     DismissError,
     /// The pointer entered (`true`) or left a self-drawn button.
     Hover(Target, bool),
@@ -216,6 +222,7 @@ pub struct SettingsWindow {
     available_apps: Option<Vec<ExecutableApp>>,
     scanning_apps: bool,
     selected_app: Option<usize>,
+    selected_ime_app: Option<usize>,
     picking_exe: bool,
     error: Option<String>,
 }
@@ -254,22 +261,27 @@ impl SettingsWindow {
     fn scan_apps(&mut self, context: &ComponentContext<Self>) {
         self.scanning_apps = true;
         self.selected_app = None;
+        self.selected_ime_app = None;
         context.spawn_background(|_| {
             Message::AppsLoaded(apps::discover().map_err(|e| format!("{e:#}")))
         });
     }
 
-    fn selected_app(&self) -> Option<&ExecutableApp> {
-        self.available_apps.as_ref()?.get(self.selected_app?)
+    fn selected_app(&self, target: ExclusionTarget) -> Option<&ExecutableApp> {
+        let index = match target {
+            ExclusionTarget::All => self.selected_app,
+            ExclusionTarget::Ime => self.selected_ime_app,
+        }?;
+        self.available_apps.as_ref()?.get(index)
     }
 
-    fn exclude_app(&mut self, app: ExecutableApp) {
-        if self.settings.excludes_app(&app.path) {
-            return;
-        }
+    fn exclude_app(&mut self, target: ExclusionTarget, app: ExecutableApp) {
         self.change_settings(|settings| {
-            settings
-                .excluded_apps
+            let excluded = match target {
+                ExclusionTarget::All => &mut settings.excluded_apps,
+                ExclusionTarget::Ime => &mut settings.ime_excluded_apps,
+            };
+            excluded
                 .entry(app.path.to_lowercase())
                 .or_insert(app.name);
         });
@@ -310,6 +322,7 @@ impl Component for SettingsWindow {
             available_apps: None,
             scanning_apps: false,
             selected_app: None,
+            selected_ime_app: None,
             picking_exe: false,
             error: None,
         }
@@ -440,32 +453,42 @@ impl Component for SettingsWindow {
                     Err(error) => self.error = Some(error),
                 }
             }
-            Message::SelectApp(index) => self.selected_app = index,
-            Message::AddSelectedApp => {
-                if let Some(app) = self.selected_app().cloned() {
-                    self.exclude_app(app);
+            Message::SelectApp(target, index) => match target {
+                ExclusionTarget::All => self.selected_app = index,
+                ExclusionTarget::Ime => self.selected_ime_app = index,
+            },
+            Message::AddSelectedApp(target) => {
+                if let Some(app) = self.selected_app(target).cloned() {
+                    self.exclude_app(target, app);
                 }
             }
-            Message::BrowseExe if !self.picking_exe => {
+            Message::BrowseExe(target) if !self.picking_exe => {
                 self.picking_exe = true;
                 // SAFETY: the active window on the UI thread owns the dialog.
                 let owner = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() };
                 let owner = owner as isize;
                 context.spawn_background(move |_| {
-                    Message::ExePicked(apps::pick_executable(owner).map_err(|e| format!("{e:#}")))
+                    Message::ExePicked(
+                        target,
+                        apps::pick_executable(owner).map_err(|e| format!("{e:#}")),
+                    )
                 });
             }
-            Message::BrowseExe => {}
-            Message::ExePicked(result) => {
+            Message::BrowseExe(_) => {}
+            Message::ExePicked(target, result) => {
                 self.picking_exe = false;
                 match result {
-                    Ok(Some(app)) => self.exclude_app(app),
+                    Ok(Some(app)) => self.exclude_app(target, app),
                     Ok(None) => {}
                     Err(error) => self.error = Some(error),
                 }
             }
-            Message::RemoveExcludedApp(path) => self.change_settings(|settings| {
-                settings.excluded_apps.remove(&path);
+            Message::RemoveExcludedApp(target, path) => self.change_settings(|settings| {
+                match target {
+                    ExclusionTarget::All => &mut settings.excluded_apps,
+                    ExclusionTarget::Ime => &mut settings.ime_excluded_apps,
+                }
+                .remove(&path);
             }),
             Message::DismissError => self.error = None,
         }
@@ -684,7 +707,7 @@ impl SettingsWindow {
             .tooltip(page.label())
     }
 
-    /// Big page title with the Vietnamese / English switch on the right.
+    /// Big page title with the typing and language switches on the right.
     fn header(&self, context: &ViewContext<Self>) -> View {
         let (title, subtitle) = self.page.heading();
         let text = StackPanel::new().spacing(6.0).children((
@@ -698,7 +721,75 @@ impl SettingsWindow {
             .columns([GridLength::STAR, GridLength::Auto])
             .column_spacing(16.0)
             .margin(Thickness::new(0.0, 0.0, 0.0, 8.0))
-            .children((cell(0, 0, text), cell(0, 1, self.language_switch(context))))
+            .children((
+                cell(0, 0, text),
+                cell(
+                    0,
+                    1,
+                    StackPanel::new()
+                        .orientation(Orientation::Horizontal)
+                        .spacing(8.0)
+                        .vertical_alignment(VerticalAlignment::Top)
+                        .children((
+                            self.typing_mode_switch(context),
+                            self.language_switch(context),
+                        )),
+                ),
+            ))
+    }
+
+    fn typing_mode_switch(&self, context: &ViewContext<Self>) -> View {
+        Border::new()
+            .background(self.palette().accent_soft)
+            .corner_radius(10.0)
+            .padding(4.0)
+            .content(
+                StackPanel::new()
+                    .orientation(Orientation::Horizontal)
+                    .spacing(2.0)
+                    .children((
+                        self.typing_mode_segment(context, "IME", "Gõ qua bộ gõ Windows", true),
+                        self.typing_mode_segment(context, "Hook", "Gõ qua keyboard hook", false),
+                    )),
+            )
+    }
+
+    fn typing_mode_segment(
+        &self,
+        context: &ViewContext<Self>,
+        text: &str,
+        name: &str,
+        ime: bool,
+    ) -> View {
+        let p = self.palette();
+        let active_ime =
+            self.settings.typing_mode == TypingMode::Ime && crate::ime::installed();
+        let selected = active_ime == ime;
+        let (look, color) = if selected {
+            (Look::new(p.accent, p.accent, p.accent, 7.0), p.on_accent)
+        } else {
+            (
+                Look::new(
+                    Color::transparent(),
+                    p.accent_soft_hover,
+                    Color::transparent(),
+                    7.0,
+                ),
+                p.accent_text,
+            )
+        };
+        self.pressable(
+            context,
+            Target::TypingMode(ime),
+            look,
+            true,
+            Message::TypingIme(ime),
+        )
+        .width(52.0)
+        .height(32.0)
+        .automation_name(name)
+        .content(label(text, 12.0, FontWeight::SEMI_BOLD, color))
+        .tooltip(name)
     }
 
     fn language_switch(&self, context: &ViewContext<Self>) -> View {
@@ -1101,7 +1192,6 @@ impl SettingsWindow {
 
     fn advanced_page(&self, context: &ViewContext<Self>) -> View {
         let spelling = self.settings.config.check_spelling;
-        let ime = self.settings.typing_mode == TypingMode::Ime && crate::ime::installed();
         let p = self.palette();
         let autostart = self.switch(
             context,
@@ -1110,14 +1200,6 @@ impl SettingsWindow {
             true,
             "Khởi động cùng Windows",
             Message::Autostart(!self.autostart),
-        );
-        let typing = self.switch(
-            context,
-            Target::TypingIme,
-            ime,
-            true,
-            "Gõ qua bộ gõ Windows",
-            Message::TypingIme(!ime),
         );
         let reset = self
             .pressable(
@@ -1195,13 +1277,6 @@ impl SettingsWindow {
                     true,
                     autostart,
                 ),
-                self.row(
-                    Some(glyph::KEYBOARD),
-                    "Gõ qua bộ gõ Windows",
-                    "Ổn định hơn ở ứng dụng đang dùng bàn phím RustKey; các ứng dụng khác vẫn gõ như thường.",
-                    true,
-                    typing,
-                ),
                 self.flag_row(
                     context,
                     Some(glyph::VOLUME),
@@ -1212,16 +1287,31 @@ impl SettingsWindow {
                 ),
             )),
             self.section("LOẠI TRỪ ỨNG DỤNG"),
-            self.excluded_apps(context),
+            self.excluded_apps(context, ExclusionTarget::All),
+            self.section("LOẠI TRỪ IME THEO ỨNG DỤNG"),
+            self.excluded_apps(context, ExclusionTarget::Ime),
             self.section("ỨNG DỤNG LINUX (WSL)"),
             self.clipboard_options(context),
             reset,
         ))
     }
 
-    fn excluded_apps(&self, context: &ViewContext<Self>) -> View {
+    fn excluded_apps(&self, context: &ViewContext<Self>, target: ExclusionTarget) -> View {
         let apps = self.available_apps.as_deref().unwrap_or_default();
-        let excluded = &self.settings.excluded_apps;
+        let (excluded, selected, description, list_name) = match target {
+            ExclusionTarget::All => (
+                &self.settings.excluded_apps,
+                self.selected_app,
+                "RustKey không xử lý phím trong các ứng dụng được loại trừ.",
+                "Danh sách ứng dụng loại trừ",
+            ),
+            ExclusionTarget::Ime => (
+                &self.settings.ime_excluded_apps,
+                self.selected_ime_app,
+                "Các ứng dụng này dùng keyboard hook thay vì IME của RustKey.",
+                "Danh sách ứng dụng không dùng IME",
+            ),
+        };
         let placeholder = if self.scanning_apps {
             "Đang tìm ứng dụng…"
         } else if apps.is_empty() {
@@ -1232,19 +1322,19 @@ impl SettingsWindow {
         let choices = ComboBox::new()
             .items_source(apps.iter().map(|app| app.name.as_str()))
             .placeholder_text(placeholder)
-            .selected_index(self.selected_app)
-            .on_selection_changed(context.callback(Message::SelectApp))
+            .selected_index(selected)
+            .on_selection_changed(context.callback(move |index| Message::SelectApp(target, index)))
             .is_enabled(!self.scanning_apps && !apps.is_empty())
             .horizontal_alignment(HorizontalAlignment::Stretch)
-            .automation_name("Danh sách ứng dụng");
+            .automation_name(list_name);
         let add = Button::new()
             .is_enabled(
                 !self.scanning_apps
                     && self
-                        .selected_app()
-                        .is_some_and(|app| !self.settings.excludes_app(&app.path)),
+                        .selected_app(target)
+                        .is_some_and(|app| !excluded.contains_key(&app.path.to_lowercase())),
             )
-            .on_click(context.message(Message::AddSelectedApp))
+            .on_click(context.message(Message::AddSelectedApp(target)))
             .content("Thêm");
         let actions = StackPanel::new()
             .orientation(Orientation::Horizontal)
@@ -1253,7 +1343,7 @@ impl SettingsWindow {
                 add,
                 Button::new()
                     .is_enabled(!self.picking_exe)
-                    .on_click(context.message(Message::BrowseExe))
+                    .on_click(context.message(Message::BrowseExe(target)))
                     .content("Chọn tệp .exe…"),
                 Button::new()
                     .is_enabled(!self.scanning_apps)
@@ -1263,14 +1353,14 @@ impl SettingsWindow {
         let list = View::keyed_fragment(excluded.iter().map(|(path, name)| {
             let remove = Button::new()
                 .automation_name(format!("Bỏ loại trừ {name}"))
-                .on_click(context.message(Message::RemoveExcludedApp(path.clone())))
+                .on_click(context.message(Message::RemoveExcludedApp(target, path.clone())))
                 .content("Bỏ loại trừ");
             (path.clone(), self.row(None, name, path, true, remove))
         }));
         StackPanel::new()
             .spacing(8.0)
             .children((
-                wrapping("RustKey không xử lý phím trong các ứng dụng được loại trừ."),
+                wrapping(description),
                 choices,
                 actions,
                 list,

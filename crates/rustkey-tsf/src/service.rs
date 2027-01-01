@@ -1,12 +1,11 @@
 //! The COM text service: key handling and composition editing.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 use std::ptr::null;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::SystemTime;
 
 use rustkey_engine::KeyInput;
 use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, LPARAM, WPARAM};
@@ -27,17 +26,8 @@ use windows::core::{BOOL, Error, IUnknownImpl, Interface, Ref, Result, implement
 use crate::session::{KeyResult, Session, Update};
 use crate::{activity, store, tray};
 
-/// `dwExtraInfo` of keys re-sent by the text service; same value as the tray
-/// process uses for the events it injects.
-const INJECTED_MARKER: usize = 0x5255_5354;
-
 /// Number of live service objects (see `DllCanUnloadNow`).
 pub static LIVE_OBJECTS: AtomicUsize = AtomicUsize::new(0);
-
-/// How long a re-sent key is expected back before its guard is dropped.
-const REPLAY_TIMEOUT: Duration = Duration::from_millis(500);
-/// Upper bound of re-sent keys in flight at the same time.
-const MAX_REPLAYS: usize = 16;
 
 #[derive(Clone)]
 struct Pending {
@@ -64,13 +54,6 @@ enum ApplyOutcome {
     FailedAfterMutation,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct ReplayGuard {
-    key: u16,
-    down: bool,
-    at: Instant,
-}
-
 struct State {
     thread_mgr: Option<ITfThreadMgr>,
     client_id: u32,
@@ -87,10 +70,6 @@ struct State {
     composition_marker: bool,
     /// Preview from `OnTestKey*`, committed only by the matching `OnKey*`.
     pending: Option<Pending>,
-    /// Keys re-sent by this service that must reach the application untouched.
-    /// One entry per key in flight, so concurrent replays cannot evict each
-    /// other and be re-sent forever.
-    replays: VecDeque<ReplayGuard>,
     active: bool,
 }
 
@@ -117,7 +96,6 @@ impl State {
             composition_context: None,
             active_thread: None,
             composition_marker: false,
-            replays: VecDeque::new(),
         }
     }
 
@@ -270,44 +248,6 @@ impl TextService {
         Ok(())
     }
 
-    fn consume_replay(&self, key: u16, down: bool) -> Result<bool> {
-        let mut state = self.state()?;
-        state
-            .replays
-            .retain(|guard| guard.at.elapsed() <= REPLAY_TIMEOUT);
-        let Some(index) = state
-            .replays
-            .iter()
-            .position(|guard| guard.key == key && guard.down == down)
-        else {
-            return Ok(false);
-        };
-        state.replays.remove(index);
-        Ok(true)
-    }
-
-    fn replay(&self, key: u16, lparam: LPARAM, down: bool, to_hook: bool) -> Result<()> {
-        if to_hook {
-            replay_key(key, lparam, down, true);
-            return Ok(());
-        }
-        {
-            let mut state = self.state()?;
-            if state.replays.len() >= MAX_REPLAYS {
-                state.replays.pop_front();
-            }
-            state.replays.push_back(ReplayGuard {
-                key,
-                down,
-                at: Instant::now(),
-            });
-        }
-        if replay_key(key, lparam, down, false) == 0 {
-            self.state()?.replays.pop_back();
-        }
-        Ok(())
-    }
-
     fn commit(
         &self,
         pending: Pending,
@@ -363,6 +303,10 @@ fn apply_outcome(edit_succeeded: bool, progress: EditProgress) -> ApplyOutcome {
     }
 }
 
+fn should_forward_original_key(result: &KeyResult) -> bool {
+    result.replay && !result.replay_to_hook
+}
+
 impl TextService_Impl {
     fn handle_key(
         &self,
@@ -376,9 +320,6 @@ impl TextService_Impl {
             return Ok(false.into());
         }
         let key = u16::try_from(wparam.0).map_err(|_| Error::from(E_INVALIDARG))?;
-        if self.consume_replay(key, down)? {
-            return Ok(false.into());
-        }
         let context_identity = context.as_ref().map(context_id);
         let Some(pending) = self.plan(key, down, context_identity, test)? else {
             return Ok(false.into());
@@ -405,8 +346,10 @@ impl TextService_Impl {
             }
         }
         self.commit(pending, edit)?;
-        if result.replay {
-            self.replay(key, lparam, down, result.replay_to_hook)?;
+        if result.replay_to_hook {
+            replay_key(key, lparam, down);
+        } else if should_forward_original_key(&result) {
+            return Ok(false.into());
         }
         Ok(result.eaten.into())
     }
@@ -442,10 +385,7 @@ impl TextService_Impl {
         // SAFETY: `edit` and `context` are valid COM objects.
         let requested =
             unsafe { context.RequestEditSession(client_id, &edit, TF_ES_SYNC | TF_ES_READWRITE) };
-        let outcome = apply_outcome(
-            requested.is_ok_and(|result| result.is_ok()),
-            progress.get(),
-        );
+        let outcome = apply_outcome(requested.is_ok_and(|result| result.is_ok()), progress.get());
         AppliedEdit {
             outcome,
             composition: composition.take(),
@@ -460,8 +400,8 @@ impl Drop for TextService {
     }
 }
 
-/// Sends the key again so the application sees it after the document update.
-fn replay_key(key: u16, lparam: LPARAM, down: bool, to_hook: bool) -> u32 {
+/// Sends a key to the keyboard hook during a TSF-to-hook handoff.
+fn replay_key(key: u16, lparam: LPARAM, down: bool) {
     let bits = lparam.0 as u32;
     let scan = ((bits >> 16) & 0xFF) as u16;
     let extended = bits & (1 << 24) != 0;
@@ -481,12 +421,14 @@ fn replay_key(key: u16, lparam: LPARAM, down: bool, to_hook: bool) -> u32 {
                 wScan: scan,
                 dwFlags: flags,
                 time: 0,
-                dwExtraInfo: if to_hook { 0 } else { INJECTED_MARKER },
+                dwExtraInfo: 0,
             },
         },
     };
     // SAFETY: a single, fully initialized INPUT structure.
-    unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) }
+    unsafe {
+        SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+    }
 }
 
 impl ITfTextInputProcessor_Impl for TextService_Impl {
@@ -801,7 +743,7 @@ impl ITfEditSession_Impl for EditSession_Impl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustkey_engine::keys::{KEY_B, KEY_LEFT_CONTROL, KEY_LEFT_SHIFT, KEY_V};
+    use rustkey_engine::keys::{KEY_B, KEY_ENTER, KEY_LEFT_SHIFT, KEY_V};
     use rustkey_engine::{Config, MacroTable};
 
     fn ime_service() -> TextService {
@@ -819,21 +761,6 @@ mod tests {
             Ok(None) => panic!("IME planning unexpectedly returned no result"),
             Err(error) => panic!("IME planning failed: {error}"),
         }
-    }
-
-    fn consumed_replay(service: &TextService, key: u16) -> bool {
-        match service.consume_replay(key, true) {
-            Ok(consumed) => consumed,
-            Err(error) => panic!("replay lookup failed: {error}"),
-        }
-    }
-
-    fn guard(service: &TextService, key: u16) {
-        service.state.borrow_mut().replays.push_back(ReplayGuard {
-            key,
-            down: true,
-            at: Instant::now(),
-        });
     }
 
     #[test]
@@ -871,6 +798,25 @@ mod tests {
         let pending = preview(&service, KEY_B);
 
         assert!(pending.result.replay_to_hook);
+        assert!(!should_forward_original_key(&pending.result));
+        assert_eq!(
+            pending.result.update.map(|update| update.text),
+            Some("v".into())
+        );
+    }
+
+    #[test]
+    fn enter_forwards_the_original_key_after_committing() {
+        let service = ime_service();
+        service
+            .state
+            .borrow_mut()
+            .session
+            .key(KeyInput::down(KEY_V));
+
+        let pending = preview(&service, KEY_ENTER);
+
+        assert!(should_forward_original_key(&pending.result));
         assert_eq!(
             pending.result.update.map(|update| update.text),
             Some("v".into())
@@ -897,24 +843,6 @@ mod tests {
             pending.result.update.map(|update| update.text),
             Some("V".into())
         );
-    }
-
-    #[test]
-    fn replay_guard_is_consumed_once() {
-        let service = ime_service();
-        guard(&service, KEY_V);
-
-        assert!(consumed_replay(&service, KEY_V));
-        assert!(!consumed_replay(&service, KEY_V));
-    }
-
-    #[test]
-    fn concurrent_replays_are_each_recognized() {
-        let service = ime_service();
-        guard(&service, KEY_LEFT_CONTROL);
-        guard(&service, KEY_LEFT_SHIFT);
-
-        assert!(consumed_replay(&service, KEY_LEFT_CONTROL) && consumed_replay(&service, KEY_LEFT_SHIFT));
     }
 
     #[test]

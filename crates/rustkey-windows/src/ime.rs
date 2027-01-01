@@ -12,6 +12,16 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
 use anyhow::{Context, Result, bail};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoUninitialize,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
+use windows::Win32::UI::TextServices::{
+    CLSID_TF_InputProcessorProfiles, ITfInputProcessorProfileMgr, TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
+    TF_IPPMF_ENABLEPROFILE, TF_IPPMF_FORSESSION, TF_PROFILETYPE_INPUTPROCESSOR,
+};
+use windows::core::GUID;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, FreeLibrary,
 };
@@ -35,9 +45,31 @@ pub const UNINSTALL_ARG: &str = "--uninstall-ime";
 const DLL_NAME: &str = "rustkey_tsf.dll";
 /// Must match `CLSID_RUSTKEY` of the `rustkey-tsf` crate.
 const CLSID_KEY: &str = r"SOFTWARE\Classes\CLSID\{7E2C1F3A-5B0D-4E8A-9C61-3D5A8F2B7E10}\InprocServer32";
+const CLSID_RUSTKEY: GUID = GUID::from_u128(0x7e2c1f3a_5b0d_4e8a_9c61_3d5a8f2b7e10);
+/// Must match `PROFILE_RUSTKEY` of the `rustkey-tsf` crate.
+const PROFILE_RUSTKEY: GUID = GUID::from_u128(0xa1d4b6c2_93e7_4f05_8b2a_6c0e9d31f7a4);
+const LANG_ENGLISH_US: u16 = 0x0409;
 const SYNCHRONIZE: u32 = 0x0010_0000;
 const TITLE: &str = "RustKey";
 const UPDATE_PROMPT_MUTEX: &str = "Local\\RustKey.ImeUpdatePrompt";
+
+struct ComScope(bool);
+
+impl ComScope {
+    fn new() -> Self {
+        // SAFETY: balanced by `CoUninitialize` in `drop` when initialization succeeds.
+        Self(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
+    }
+}
+
+impl Drop for ComScope {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: matches the successful `CoInitializeEx` call in `new`.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
 
 /// Whether the foreground application thread hosts the active text service.
 pub fn active_in_foreground() -> bool {
@@ -48,6 +80,28 @@ pub fn active_in_foreground() -> bool {
 /// switch from IME mode to the keyboard hook.
 pub fn composition_in_foreground() -> bool {
     foreground_thread().is_some_and(|(pid, thread)| thread_has_marker(pid, thread, "Composing"))
+}
+
+/// Makes the RustKey text-service profile the active Windows input method.
+pub fn activate() -> Result<()> {
+    let _com = ComScope::new();
+    // SAFETY: COM is initialized unless this thread already uses another apartment;
+    // in that case, the existing COM context remains valid for the call.
+    unsafe {
+        let profiles: ITfInputProcessorProfileMgr =
+            CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
+        profiles.ActivateProfile(
+            TF_PROFILETYPE_INPUTPROCESSOR,
+            LANG_ENGLISH_US,
+            &CLSID_RUSTKEY,
+            &PROFILE_RUSTKEY,
+            HKL::default(),
+            TF_IPPMF_ENABLEPROFILE
+                | TF_IPPMF_FORSESSION
+                | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
+        )?;
+    }
+    Ok(())
 }
 
 fn foreground_thread() -> Option<(u32, u32)> {
