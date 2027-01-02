@@ -73,6 +73,9 @@ cargo build --release
 cargo test --workspace
 ```
 
+Khi một GitHub Release được publish, GitHub Actions tự build bản release trên
+Windows x64 và đính kèm `rustkey.exe` vào release đó.
+
 ### Gõ qua IME (TSF)
 
 1. Đặt `rustkey_tsf.dll` cạnh `rustkey.exe`.

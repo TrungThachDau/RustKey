@@ -1,0 +1,45 @@
+name: Release Windows executable
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+          rustup default stable-x86_64-pc-windows-msvc
+
+      - name: Build release executable
+        run: cargo build --release --locked --package rustkey --bin rustkey
+
+      - name: Verify executable
+        shell: pwsh
+        run: |
+          $exe = "target\release\rustkey.exe"
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+              throw "Release executable was not produced: $exe"
+          }
+          Get-Item -LiteralPath $exe | Select-Object Name, Length, LastWriteTime
+
+      - name: Attach executable to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release upload "${{ github.event.release.tag_name }}" `
+            "target\release\rustkey.exe" `
+            --repo "${{ github.repository }}" `
+            --clobber

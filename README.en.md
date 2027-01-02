@@ -99,6 +99,9 @@ cargo build --release
 cargo test --workspace
 ```
 
+When a GitHub Release is published, GitHub Actions builds the release on
+Windows x64 and attaches `rustkey.exe` to that release.
+
 ### Typing through an IME (TSF)
 
 `cargo build --release` also produces `target\release\rustkey_tsf.dll`. To use it:
